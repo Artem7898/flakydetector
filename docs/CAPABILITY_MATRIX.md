@@ -1,7 +1,6 @@
-# 0.2.2 capability and acceptance matrix
+# FlakyDetector capability and acceptance matrix
 
-This file describes code in the candidate, not a statement that all external gates passed.
-Consult the archive-bound verification delivered beside the source ZIP. Synthetic examples
+Consult the linked GitHub Actions run and the verification report for the exact source ZIP. Synthetic examples
 cannot certify independent precision, calibrated confidence or production isolation.
 
 | Backlog | Implemented scope | Boundary / remaining acceptance |
@@ -26,10 +25,10 @@ cannot certify independent precision, calibrated confidence or production isolat
 | 018 corpus | Source/review/split validation and labeled synthetic regression examples | No independent reviewed production corpus, confidence intervals or new calibration |
 | 019 triage | Claim-level evidence/quotes/counterevidence/abstention, explicit provider calls | Quote presence is not semantic entailment; live-provider evaluation not certified |
 
-## Not done by shipping this code
+## External validation
 
-No stable release, PyPI upload, remote deployment, GitHub Code Scanning ingestion, new repository
-ruleset, historical-data relabeling, independent benchmark result or model training is performed.
-Documentation and CHANGELOG identify candidate behavior; old 0.2.0 reports stay historical.
+PyPI publication, remote deployment, live GitHub Code Scanning ingestion, historical-data relabeling,
+independent benchmarking and model training require separate evidence. The archived 0.2.0 reports
+document that version. See the [GitHub releases](https://github.com/Artem7898/flakydetector/releases) for published versions.
 The existing CI gate is extended, not disabled. A release with failed/missing required gates
 must not be merged by an administrator bypass.

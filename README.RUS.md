@@ -1,9 +1,10 @@
 # FlakyDetector 
 
-**Документация FlakyDetector:** https://flakydetector.readthedocs.io/en/latest/
+Автор **Artem Alimpiev, Python Backend Developer**. Версия приложения **0.2.3**.
 
-Автор: **Artem Alimpiev, Python Backend Developer**. Это пакет для проверки,
-а не стабильный релиз, готовый multi-tenant SaaS или независимо оценённая ML-модель.
+[Русскоязычная Wiki](https://github.com/Artem7898/flakydetector/wiki/RU-Home) ·
+[English Wiki](https://github.com/Artem7898/flakydetector/wiki) ·
+[Read the Docs](https://flakydetector.readthedocs.io/en/latest/)
 
 ## Запуск
 
@@ -27,7 +28,7 @@ uv run --frozen flakydetector-serve --host 127.0.0.1 --port 8001 \
 SARIF 2.1.0, идентичность находок, baseline/new-only, consumer Action, event model,
 восемь monitors, управляемый quarantine, runtime-экран, метрики с явными знаменателями,
 выборочная семантика AST, impact hints и claim-level triage. Детализация и ограничения:
-[capability matrix](docs/CAPABILITY_MATRIX.md), [migration](docs/MIGRATION_0.2.2.md),
+[матрица возможностей](docs/CAPABILITY_MATRIX.md), [переход на 0.2.3](docs/MIGRATION_0.2.3.md),
 [security](SECURITY.md), [monitors](docs/MONITORS.md).
 
 Подмена в недостижимой ветке больше не считается гарантированно действующей.
@@ -52,7 +53,7 @@ Sphinx, wheel и container smoke должны пройти в полном ок�
 Не заявляются независимая точность, продакшен-калибровка или успешная публикация на GitHub
 Code Scanning только по наличию соответствующего кода.
 
-## Выбор файлов (исправление 0.2.2)
+## Выбор файлов
 
 Для анализа исходников нажмите **File / ZIP** в панели анализа. В диалоге видны все файлы;
 после выбора принимаются только `.py` (до 1 МБ) или `.zip` (до 10 МБ). Можно перетащить файл
@@ -63,7 +64,6 @@ Code Scanning только по наличию соответствующего 
 При отмене диалога прежний выбор сохраняется. **Clear file and return to code** возвращает
 сохранённый текстовый черновик.
 
-Версия приложения — **0.2.2**, без `rc`. API/feature schema `3.0.0`, SARIF `2.1.0` и версии
-ledger/events не являются номерами приложения и в этом исправлении не меняются.
-После обновления перезапустите frontend/backend; для Docker пересоберите образ. Обновите
-вкладку `Ctrl+Shift+R`. Изменение номера само по себе не означает публикацию GitHub/PyPI-релиза.
+Версия приложения — **0.2.3**. API/feature schema `3.0.0`, SARIF `2.1.0` и версии
+ledger/events сохраняют свои контракты. После обновления перезапустите frontend и backend.
+Для Docker пересоберите образ, затем обновите вкладку через `Ctrl+Shift+R`.

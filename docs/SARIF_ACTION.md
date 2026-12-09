@@ -25,7 +25,7 @@ are invoked by the analyzer step.
 ## Consumer workflow example
 
 Replace the all-caps placeholder with the full reviewed **published** FlakyDetector commit SHA.
-This candidate is not yet a release tag or GitHub Marketplace publication.
+Resolve the SHA from the [GitHub release](https://github.com/Artem7898/flakydetector/releases/tag/v0.2.3).
 
 ```yaml
 name: Static test reliability

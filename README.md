@@ -1,12 +1,11 @@
 # FlakyDetector     
 
-**Documentation:** [FlakyDetector documentation on Read the Docs](https://flakydetector.readthedocs.io/en/latest/).
+Python backend and developer tooling by **Artem Alimpiev**. Application version **0.2.3**.
 
-Python backend and developer tooling by **Artem Alimpiev**. Application version: **0.2.2**,
-following the maintainer's release numbering. This working-tree update is not proof of a published
-release, a certified multitenant service or an independently evaluated classifier.
-The published `latest` documentation follows the merged default branch; an unmerged candidate
-can differ from that website.
+[English Wiki](https://github.com/Artem7898/flakydetector/wiki) ·
+[Документация на русском](https://github.com/Artem7898/flakydetector/wiki/RU-Home) ·
+[Read the Docs](https://flakydetector.readthedocs.io/en/latest/) ·
+[GitHub releases](https://github.com/Artem7898/flakydetector/releases)
 
 FlakyDetector keeps three things separate: **static risks**, **observed execution behavior**,
 and **unverified explanations**. A network pattern is not proof of a network call at runtime;
@@ -28,13 +27,13 @@ pass-on-retry is not proof of its cause. `no_known_risk` does not mean stable.
 [Watch the FlakyDetector demo on YouTube](https://youtu.be/xh7w1dCKVEU)
 
 [Capabilities and unfinished boundaries](docs/CAPABILITY_MATRIX.md) ·
-[Migration](docs/MIGRATION_0.2.2.md) · [Security](SECURITY.md) ·
+[Migration to 0.2.3](docs/MIGRATION_0.2.3.md) · [Security](SECURITY.md) ·
 [SARIF and baseline](docs/SARIF_ACTION.md) · [Monitors](docs/MONITORS.md)
 
 ## Run locally
 
-Use Linux, **Python 3.12 or 3.13** and **Node.js 22.12 or later in the 22 line**. Other runtimes are not covered by the
-candidate's complete process/runtime gate. Keep the supplied lockfiles.
+Use Linux, **Python 3.12 or 3.13** and **Node.js 22.12 or later in the 22 line**. The release
+checks cover these runtimes. Keep the supplied lockfiles.
 
 ```bash
 uv sync --locked --extra api --extra dev --extra ml --extra github --extra docs
@@ -69,7 +68,7 @@ hide entries in desktop file choosers. Canceling selection preserves the previou
 **Clear file and return to code** restores the pasted-code draft.
 
 After replacing frontend files, restart Vite (or rebuild the Docker image) and reload the
-browser with `Ctrl+Shift+R`. The header, `/health` and OpenAPI product version should be `0.2.2`.
+browser with `Ctrl+Shift+R`. The header, `/health` and OpenAPI product version should be `0.2.3`.
 
 Full source views are disabled even locally. Enable best-effort-redacted views explicitly with
 `--source-mode redacted`, then request a view in the UI. They expire after 300 seconds by default.
@@ -114,9 +113,8 @@ uv run --frozen flakydetector . --baseline /tmp/flaky-baseline.json \
   --output artifacts/flakydetector.sarif
 ```
 
-The GitHub Action can compute a baseline from trusted base Git objects instead. Do not use
-PR-controlled analyzer code in a privileged `pull_request_target` job. Pin the consumer Action
-to a reviewed immutable commit **after it has been published**; no `v0.2.2` tag is claimed here.
+The GitHub Action can compute a baseline from trusted base Git objects. Use the unprivileged
+`pull_request` event and pin the consumer Action to a reviewed immutable commit.
 See [the complete workflow example](docs/SARIF_ACTION.md).
 
 ## Record runtime evidence
@@ -185,9 +183,9 @@ uv run --frozen pyright
 uv run --frozen pytest -q --cov=flakydetector
 uv run --frozen python scripts/validate_sarif.py
 (cd dashboard_frontend && REQUIRE_RENDER_TESTS=1 npm test && npm run build)
-python scripts/build_release.py --output artifacts/flakydetector-0.2.2.zip
-python scripts/check_release.py artifacts/flakydetector-0.2.2.zip
-python scripts/verify_release.py artifacts/flakydetector-0.2.2.zip \
+python scripts/build_release.py --output artifacts/flakydetector-0.2.3.zip
+python scripts/check_release.py artifacts/flakydetector-0.2.3.zip
+python scripts/verify_release.py artifacts/flakydetector-0.2.3.zip \
   --output artifacts/verification --python 3.12
 ```
 

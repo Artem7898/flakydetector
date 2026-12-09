@@ -84,7 +84,7 @@ test('display version comes from frontend metadata, not a hardcoded RC badge', a
   const app = await readFile(new URL('./App.jsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '0.2.2');
+  assert.equal(pkg.version, '0.2.3');
   assert.equal(lock.version, pkg.version); assert.equal(lock.packages[''].version, pkg.version);
   assert.match(app, /import packageInfo from '\.\.\/package\.json'/);
   assert.match(app, /<small>\{packageInfo.version\}<\/small>/);
