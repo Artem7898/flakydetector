@@ -57,6 +57,7 @@ TP/(TP+FP), not the number of fixes. Lifecycle events provide triage/fix medians
 Daily counts use UTC. Fixed-window before/after changes are exploratory, not causal change points;
 a scalable streaming detector or calibrated fleet-level alerting service is not included.
 
-HTTP replay is bounded at 10,000 events. Larger data needs paged exports/bounded offline windows.
+HTTP replay covers up to 10,000 events and 4 MB of stored JSON. When the history
+exceeds either limit, use paged exports and select bounded offline windows.
 Operator-configured reliability policies can gate expired quarantine, first-attempt failure
 rate, static policy/coverage and independently reviewed precision. Missing inputs result in exit 2.

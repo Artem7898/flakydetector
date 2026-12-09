@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from flakydetector.utils.database import connect_private_database
+
 
 class TrailStorage:
     def __init__(self, db_path: str | Path = "flaky_trails.db") -> None:
@@ -18,7 +20,7 @@ class TrailStorage:
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = connect_private_database(self.db_path)
         conn.execute("PRAGMA foreign_keys=ON")
         try:
             with conn:

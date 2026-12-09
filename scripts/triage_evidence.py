@@ -6,10 +6,9 @@ import argparse
 import json
 import os
 from pathlib import Path
-from urllib.parse import urlparse
 
 from flakydetector.intelligence.triage import propose_triage
-from flakydetector.llm import openai_completion
+from flakydetector.llm import ProviderConfigurationError, openai_completion
 
 
 def main() -> None:
@@ -25,13 +24,6 @@ def main() -> None:
     parser.add_argument("--model", required=True)
     parser.add_argument("--allow-remote", action="store_true")
     args = parser.parse_args()
-    url = urlparse(args.base_url)
-    if url.username or url.password or url.scheme not in {"http", "https"}:
-        parser.error("Endpoint must be HTTP(S), with no embedded credentials")
-    if (url.hostname not in {"127.0.0.1", "localhost", "::1"}) and (
-        not args.allow_remote or url.scheme != "https"
-    ):
-        parser.error("Remote source transmission requires --allow-remote and HTTPS")
     if args.evidence.stat().st_size > 250000:
         parser.error("Evidence input exceeds 250 KB")
     evidence = json.loads(args.evidence.read_text())
@@ -44,9 +36,13 @@ def main() -> None:
             evidence,
             model=args.model,
             complete=openai_completion(
-                args.base_url, os.getenv("OPENAI_API_KEY") or "local-no-auth"
+                args.base_url,
+                os.getenv("OPENAI_API_KEY") or "local-no-auth",
+                allow_remote=args.allow_remote,
             ),
         )
+    except ProviderConfigurationError as exc:
+        parser.error(str(exc))
     except Exception as exc:
         # Provider exceptions can contain bodies/keys; never echo the exception text.
         raise SystemExit(f"Advisory rejected ({type(exc).__name__}); no verdict changed") from None

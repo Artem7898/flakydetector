@@ -11,7 +11,8 @@ privately to `alimpievne@gmail.com`; do not post credentials or customer source 
 - Local mode checks actual peer and Host; it does not trust forwarded client headers.
 - Source snapshots, snippets and raw logs are omitted from normal responses/exports.
 - No raw request/response-body access logging is installed. Sensitive responses use `no-store`.
-- Shared raw-source persistence is not implemented. New HTTP events store no traceback.
+- Analysis workers pass results through a bounded anonymous pipe. With source views disabled,
+  full source snapshots stay out of that response. New HTTP events store no traceback.
 - Every shared instance accepts grants for one workspace only. Scope checks happen server-side.
 
 ## Scoped credentials
@@ -32,13 +33,15 @@ bearer tokens, not hashes of human passwords. Restrict the credential file to it
 The full capability set is `analyze`, `findings:read`, `source:read`, `export`, `events:write`,
 `events:read`, `quarantine:write`, `lifecycle:write`. This is scoped token access, not a login/user
 administration service. Credential rotation needs a restart. `FLAKY_API_TOKEN` is the simpler
-single operator grant for workspace `local`; do not give that broad credential to untrusted CI.
+single operator grant for workspace `local`. Restrict it to trusted operators and generate
+different token values for the operator and all scoped grants.
 
 ## Source views and export
 
 Enable `FLAKY_SOURCE_MODE=redacted` or the matching launcher flag explicitly. A request also
 needs `include_source=true` and `source:read`. A short-lived HMAC grant binds the projected
-response to its principal, scope, content and expiry; tampering or restarting invalidates it.
+response to the authenticating credential, subject, workspace, content and expiry. Use the
+same credential for source-bearing export. Reanalyze after rotation or a server restart.
 Source export additionally requires `export` and explicit confirmation. Reanalyze to obtain a
 new view; export cannot extend an old one. Normal JSON/SARIF exports contain no source.
 Downloaded bytes, clipboard contents, browser extensions and proxies are outside revocation.
@@ -65,13 +68,19 @@ and deadline kill the child process group rather than merely cancelling a future
 may need explicit workload adjustment. The process still has the service user's filesystem
 and network permissions: use restricted mounts, no secrets, no egress where appropriate,
 read-only containers, non-root execution and independent deployments for trust domains.
-Large requests are buffered within a limit; an ingress must also enforce rate/concurrency/body
-and slow-upload time limits. Ordinary authentication does not prevent a malicious authorized
-user consuming its allowance. End-to-end denial-of-service testing remains required.
+The server allows four concurrent body-bearing requests per process and gives each body
+30 seconds to arrive. Set ingress rate, concurrency, body size and slow-upload limits too.
+Keep browser origins explicit where the UI and API use different origins.
+
+## Dependency advisories
+
+Use the locked environments and review the findings before enabling additional integrations.
+The audit record covers dependency sources, upstream exceptions and verification. [Security audit](docs/security_audit.md)
 
 ## Retention
 
 No automatic retention scheduler is installed. Run the evidence CLI prune command in your own
 scheduled job. It deletes the new event component and its idempotency records, not legacy phase
 trails, backups or governance audit tables. Define and test their policies separately. Local
-recorders can retain redacted traces; protect those files and backups as sensitive data.
+recorders can retain redacted traces. New SQLite files are created with owner-only permissions.
+Existing files keep their permissions, so review them and their backups separately.

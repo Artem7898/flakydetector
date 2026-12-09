@@ -72,8 +72,7 @@ class LifecycleStore:
     def list(self, workspace: str, repo: str) -> tuple[LifecycleEvent, ...]:
         with self.store.connection() as db:
             rows = db.execute(
-                "SELECT payload FROM finding_lifecycle WHERE workspace=?", (workspace,)
-            ).fetchall()
-        return tuple(
-            e for r in rows if (e := LifecycleEvent.model_validate_json(r[0])).repo == repo
-        )
+                "SELECT payload FROM finding_lifecycle WHERE workspace=? AND json_extract(payload, '$.repo')=?",
+                (workspace, repo),
+            )
+            return tuple(LifecycleEvent.model_validate_json(payload) for (payload,) in rows)

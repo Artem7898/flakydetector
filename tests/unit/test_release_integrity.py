@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,15 +22,53 @@ SPEC.loader.exec_module(GATE)
 @pytest.fixture(scope="module")
 def released_files(tmp_path_factory):
     archive = tmp_path_factory.mktemp("release") / "candidate.zip"
+    return build_release(ROOT, archive)
+
+
+def build_release(root, archive):
     result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/build_release.py"), "--output", str(archive)],
-        cwd=ROOT,
+        [sys.executable, str(root / "scripts/build_release.py"), "--output", str(archive)],
+        cwd=root,
         text=True,
         capture_output=True,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return GATE.read_release(archive)
+
+
+def write_release_files(root, released_files, *, include_manifest):
+    for name, content in released_files.items():
+        if name == GATE.MANIFEST and not include_manifest:
+            continue
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+
+def test_git_build_uses_index_paths_and_current_tracked_content(tmp_path, released_files):
+    root = tmp_path / "source"
+    write_release_files(root, released_files, include_manifest=False)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "init", "-q", "--template="], cwd=root, check=True, env=env, timeout=30)
+    subprocess.run(["git", "add", "-f", "--", "."], cwd=root, check=True, env=env, timeout=30)
+    (root / "docs" / "untracked-note.txt").write_text("local notes")
+    updated_readme = released_files["README.md"] + b"\nlocal tracked edit\n"
+    (root / "README.md").write_bytes(updated_readme)
+
+    rebuilt = build_release(root, tmp_path / "rebuilt.zip")
+
+    assert "docs/untracked-note.txt" not in rebuilt
+    assert rebuilt["README.md"] == updated_readme
+
+
+def test_extracted_release_uses_manifest_without_git(tmp_path, released_files):
+    root = tmp_path / "source"
+    write_release_files(root, released_files, include_manifest=True)
+    (root / "docs" / "untracked-note.txt").write_text("local notes")
+
+    assert build_release(root, tmp_path / "rebuilt.zip") == released_files
 
 
 def test_actual_release_has_complete_manifest(released_files):

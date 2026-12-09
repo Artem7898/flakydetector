@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -42,6 +42,7 @@ class Principal:
     subject: str
     workspaces: frozenset[str]
     scopes: frozenset[str]
+    credential_digest: str = field(default="", repr=False)
 
     def permits(self, scope: str, workspace: str) -> bool:
         return scope in self.scopes and workspace in self.workspaces
@@ -49,7 +50,7 @@ class Principal:
 
 @dataclass(frozen=True, slots=True)
 class Credential:
-    digest: str
+    digest: str = field(repr=False)
     principal: Principal
 
 
@@ -102,7 +103,7 @@ def authenticate(header: str, credentials: tuple[Credential, ...]) -> Principal 
     principal: Principal | None = None
     for credential in credentials:
         if hmac.compare_digest(digest, credential.digest):
-            principal = credential.principal
+            principal = replace(credential.principal, credential_digest=credential.digest)
     return principal
 
 

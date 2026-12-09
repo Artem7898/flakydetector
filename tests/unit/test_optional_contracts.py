@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,7 +11,13 @@ from flakydetector.classifier.catboost_model import FlakyClassifier, ModelManife
 from flakydetector.classifier.schema import FEATURE_NAMES
 from flakydetector.dataset.benchmark import Sample, metrics, prepare_samples, split_by_repo
 from flakydetector.dataset.records import DatasetRecord
-from flakydetector.llm import analyze_dataset, analyze_record, build_prompt
+from flakydetector.llm import (
+    ProviderConfigurationError,
+    analyze_dataset,
+    analyze_record,
+    build_prompt,
+    openai_completion,
+)
 from flakydetector.rag import RagIndex, RagUnavailable
 
 
@@ -102,6 +109,54 @@ def test_llm_provider_error_visible_without_response_secrets():
     result = analyze_record(record(), model="test-model", complete=broken)
     assert result.status == "error" and result.error == "RuntimeError"
     assert "private" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("url", "allow_remote"),
+    [
+        ("http://model.example.invalid/v1", True),
+        ("https://model.example.invalid/v1", False),
+        ("http://operator@localhost/v1", False),
+        ("http://localhost/v1?setting=enabled", False),
+        ("http://localhost:invalid/v1", False),
+    ],
+)
+def test_llm_rejects_unsafe_provider_before_loading_sdk(monkeypatch, url, allow_remote):
+    def unexpected_import(name):
+        pytest.fail(f"Imported {name} before validating the endpoint")
+
+    monkeypatch.setattr("flakydetector.llm.import_module", unexpected_import)
+    with pytest.raises(ProviderConfigurationError):
+        openai_completion(url, "test-key", allow_remote=allow_remote)
+
+
+@pytest.mark.parametrize(
+    ("url", "allow_remote"),
+    [
+        ("http://127.0.0.1:11434/v1", False),
+        ("https://model.example.invalid/v1", True),
+    ],
+)
+def test_llm_transport_keeps_requests_on_configured_route(monkeypatch, url, allow_remote):
+    transport = object()
+
+    def transport_factory(**kwargs):
+        assert kwargs["follow_redirects"] is False
+        assert kwargs["trust_env"] is allow_remote
+        return transport
+
+    def client_factory(**kwargs):
+        assert kwargs["base_url"] == url
+        assert kwargs["api_key"] == "test-key"
+        assert kwargs["http_client"] is transport
+        return object()
+
+    modules = {
+        "httpx": SimpleNamespace(Client=transport_factory),
+        "openai": SimpleNamespace(OpenAI=client_factory),
+    }
+    monkeypatch.setattr("flakydetector.llm.import_module", modules.__getitem__)
+    assert callable(openai_completion(url, "test-key", allow_remote=allow_remote))
 
 
 class FakeCollection:

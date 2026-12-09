@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -13,10 +12,24 @@ from pathlib import Path
 
 from flakydetector.runtime.models import ExecutionEvent
 from flakydetector.security.privacy import redact
+from flakydetector.utils.database import connect_private_database
+
+MAX_EVENT_BYTES = 256 * 1024
+MAX_EVENT_PAGE_BYTES = 4_000_000
+MAX_EVENT_CURSOR = 2**63 - 1
 
 
 class EventConflict(ValueError):
     pass
+
+
+class EventSizeLimit(ValueError):
+    pass
+
+
+def _encode_event(event: ExecutionEvent) -> str:
+    # Keep ASCII encoding for stable hashes and byte counts across database versions.
+    return json.dumps(event.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
 
 
 class EvidenceStore:
@@ -24,7 +37,6 @@ class EvidenceStore:
         self.path = path
         self.retain_tracebacks = retain_tracebacks
         path.parent.mkdir(parents=True, exist_ok=True)
-        created = not path.exists()
         with self.connection() as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS fd_evidence_schema (component TEXT PRIMARY KEY, version INTEGER NOT NULL)",
@@ -44,12 +56,13 @@ class EvidenceStore:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS event_scope_time ON execution_events(workspace,repo,ended_at,id)",
             )
-        if created:
-            os.chmod(path, 384)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS event_scope_cursor ON execution_events(workspace,repo,id)",
+            )
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:
-        db = sqlite3.connect(self.path, timeout=10)
+        db = connect_private_database(self.path)
         db.execute("PRAGMA journal_mode=WAL")
         try:
             with db:
@@ -66,6 +79,9 @@ class EvidenceStore:
             for event in events:
                 if event.workspace != workspace:
                     raise ValueError("Event workspace does not match authorized scope")
+                original_value = _encode_event(event)
+                if len(original_value) > MAX_EVENT_BYTES:
+                    raise EventSizeLimit("Event exceeds the 256 KiB serialized byte limit")
                 sanitized = event.model_copy(
                     update={
                         "traceback": redact(event.traceback)
@@ -73,24 +89,20 @@ class EvidenceStore:
                         else None,
                     },
                 )
-                value = json.dumps(
-                    sanitized.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-                )
-                original_hash = hashlib.sha256(
-                    json.dumps(
-                        event.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
-                    ).encode(),
-                ).hexdigest()
+                value = _encode_event(sanitized)
+                if len(value) > MAX_EVENT_BYTES:
+                    raise EventSizeLimit("Redacted event exceeds the 256 KiB serialized byte limit")
+                original_hash = hashlib.sha256(original_value.encode()).hexdigest()
                 original = db.execute(
                     "SELECT digest FROM event_payload_hashes WHERE workspace=? AND event_id=?",
                     (workspace, event.event_id),
                 ).fetchone()
                 existing = db.execute(
-                    "SELECT payload FROM execution_events WHERE workspace=? AND event_id=?",
-                    (workspace, event.event_id),
+                    "SELECT payload = ? FROM execution_events WHERE workspace=? AND event_id=?",
+                    (value, workspace, event.event_id),
                 ).fetchone()
                 if existing:
-                    if existing[0] != value or (original and original[0] != original_hash):
+                    if not existing[0] or (original and original[0] != original_hash):
                         raise EventConflict("Event ID was reused with different content")
                     duplicates += 1
                 else:
@@ -114,17 +126,33 @@ class EvidenceStore:
     def page(
         self, *, workspace: str, repo: str, cursor: int = 0, limit: int = 1000
     ) -> tuple[list[ExecutionEvent], int | None]:
-        if cursor < 0 or not 1 <= limit <= 10000:
+        if not 0 <= cursor <= MAX_EVENT_CURSOR or not 1 <= limit <= 10000:
             raise ValueError("Invalid event page")
+        events: list[ExecutionEvent] = []
+        page_bytes = 0
+        last_cursor = cursor
         with self.connection() as db:
             rows = db.execute(
-                "SELECT id,payload FROM execution_events WHERE workspace=? AND repo=? AND id>? ORDER BY id LIMIT ?",
-                (workspace, repo, cursor, limit + 1),
-            ).fetchall()
-        return (
-            [ExecutionEvent.model_validate_json(r[1]) for r in rows[:limit]],
-            rows[limit - 1][0] if len(rows) > limit else None,
-        )
+                """
+                SELECT id, length(CAST(payload AS BLOB)),
+                    CASE WHEN length(CAST(payload AS BLOB)) <= ? THEN payload END
+                FROM execution_events
+                WHERE workspace=? AND repo=? AND id>?
+                ORDER BY id LIMIT ?
+                """,
+                (MAX_EVENT_PAGE_BYTES, workspace, repo, cursor, limit + 1),
+            )
+            for event_cursor, size, payload in rows:
+                if events and (len(events) == limit or page_bytes + size > MAX_EVENT_PAGE_BYTES):
+                    return events, last_cursor
+                if payload is None:
+                    raise EventSizeLimit(
+                        "Stored event exceeds the 4 MB page byte limit; inspect the database offline"
+                    )
+                events.append(ExecutionEvent.model_validate_json(payload))
+                page_bytes += size
+                last_cursor = event_cursor
+        return events, None
 
     def prune(self, *, workspace: str, older_than: datetime, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)

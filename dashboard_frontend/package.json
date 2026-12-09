@@ -10,15 +10,18 @@
     "test": "node --test src/*.test.js"
   },
   "dependencies": {
-    "axios": "^1.7.7",
+    "axios": "^1.22.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.10",
     "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.2",
-    "vite": "^5.4.8",
-    "esbuild": "0.21.5"
+    "@vitejs/plugin-react": "^4.7.0",
+    "esbuild": "0.28.2",
+    "vite": "^7.3.8"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   }
 }

@@ -33,6 +33,15 @@ class WorkerBusy(WorkerFailure):
     pass
 
 
+async def _read_output(stream: asyncio.StreamReader, limit: int) -> bytes:
+    output = bytearray()
+    while chunk := await stream.read(min(65536, limit + 1 - len(output))):
+        output.extend(chunk)
+        if len(output) > limit:
+            raise WorkerFailure("Analysis response limit exceeded")
+    return bytes(output)
+
+
 class ProcessSupervisor:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -60,40 +69,64 @@ class ProcessSupervisor:
                     "OPENBLAS_NUM_THREADS": "1",
                     "OMP_NUM_THREADS": "1",
                 }
-                output_path = Path(temp) / "response.json"
-                with output_path.open("wb") as output:
-                    process = await asyncio.create_subprocess_exec(
-                        *command,
-                        cwd=temp,
-                        env=env,
-                        stdin=asyncio.subprocess.PIPE,
-                        stdout=output,
-                        stderr=asyncio.subprocess.DEVNULL,
-                        start_new_session=True,
+                # Own the read transport so it can close even when a worker
+                # stops mid-stream or retains descendants with open descriptors.
+                read_fd, write_fd = os.pipe()
+                with (
+                    os.fdopen(read_fd, "rb", buffering=0) as reader,
+                    os.fdopen(write_fd, "wb", buffering=0) as writer,
+                ):
+                    stdout = asyncio.StreamReader()
+                    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+                        lambda: asyncio.StreamReaderProtocol(stdout), reader
                     )
-                    self.pids.add(process.pid)
                     try:
-                        await asyncio.wait_for(
-                            process.communicate(data),
-                            timeout=self.settings.timeout_seconds,
+                        process = await asyncio.create_subprocess_exec(
+                            *command,
+                            cwd=temp,
+                            env=env,
+                            stdin=asyncio.subprocess.PIPE,
+                            stdout=writer,
+                            stderr=asyncio.subprocess.DEVNULL,
+                            start_new_session=True,
                         )
-                    except TimeoutError as exc:
-                        raise WorkerTimeout(
-                            "Analysis exceeded its deadline; worker terminated"
-                        ) from exc
-                    if process.returncode != 0:
-                        raise WorkerFailure("Analysis worker exited without a valid result")
-                if output_path.stat().st_size > self.settings.worker_output_bytes:
-                    raise WorkerFailure("Analysis response limit exceeded")
-                return output_path.read_bytes()
+                        writer.close()
+                        self.pids.add(process.pid)
+                        send_input = asyncio.create_task(process.communicate(data))
+                        read_output = asyncio.create_task(
+                            _read_output(stdout, self.settings.worker_output_bytes)
+                        )
+                        try:
+                            _, output = await asyncio.wait_for(
+                                asyncio.gather(send_input, read_output),
+                                timeout=self.settings.timeout_seconds,
+                            )
+                        except TimeoutError as exc:
+                            raise WorkerTimeout(
+                                "Analysis exceeded its deadline; worker terminated"
+                            ) from exc
+                        finally:
+                            send_input.cancel()
+                            read_output.cancel()
+                            await asyncio.gather(send_input, read_output, return_exceptions=True)
+                        if process.returncode != 0:
+                            raise WorkerFailure("Analysis worker exited without a valid result")
+                        return output
+                    finally:
+                        transport.close()
         finally:
-            if process is not None:
-                # Always kill the entire session, including descendants of a dead leader.
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                await process.wait()
-                self.pids.discard(process.pid)
-            self.active -= 1
+            try:
+                if process is not None:
+                    # Always kill the entire session, including descendants of a dead leader.
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    if process.stdin is not None:
+                        process.stdin.close()
+                    await process.wait()
+            finally:
+                if process is not None:
+                    self.pids.discard(process.pid)
+                self.active -= 1
 
     async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
         root = str(Path(__file__).resolve().parents[2])
@@ -106,6 +139,7 @@ class ProcessSupervisor:
         payload = {
             **payload,
             "limits": limits,
+            "include_source_snapshots": self.settings.source_mode == "redacted",
             "model_path": str(self.settings.model_path) if self.settings.model_path else None,
             "max_file_bytes": self.settings.max_file_bytes,
             "max_ast_nodes": self.settings.max_ast_nodes,

@@ -46,6 +46,7 @@ history/0.2.0/README
 :caption: Maintainers
 
 readthedocs
+security_audit
 IMPLEMENTATION_STATUS.RU
 REMEDIATION.RU
 ```

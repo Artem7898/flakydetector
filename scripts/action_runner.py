@@ -153,6 +153,8 @@ def main() -> None:
         stream.write(f"exit_code={code}\n")
         if sarif.exists():
             stream.write(f"sarif={sarif}\n")
+            if code in {0, 1}:
+                stream.write(f"complete_sarif={sarif}\n")
     if summary.exists():
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
             stream.write(summary.read_text())
