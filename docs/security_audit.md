@@ -14,7 +14,7 @@ The audit covered the HTTP application and its authorization boundaries, source 
 | Event and review integrity | New events are limited to 256 KiB each. Pages are limited to 4 MB of stored JSON, with cursor-based continuation. HTTP lifecycle writers cannot self-attest independent reviews. New SQLite files are created with owner-only permissions. | Continue until `next_cursor` is empty. Review legacy oversized rows offline, check permissions on existing database files and use independently verified reviews for precision metrics. |
 | Outbound LLM | Remote providers require HTTPS and explicit opt-in. The client rejects embedded credentials and redirects and ignores environment proxies for loopback endpoints. | Update any remote HTTP endpoint to HTTPS. |
 | Release ZIP and Code Scanning | The release builder inventories Git-tracked files or the extracted release manifest. The Action keeps incomplete SARIF as a diagnostic artifact and uploads only completed analysis to Code Scanning. | Add intended release files to Git. Use the archived diagnostic report to investigate incomplete analysis. |
-| Build inputs | The project workflow and composite Action use fixed commit SHAs. Docker base images use fixed OCI index digests. The runtime applies current Debian updates from signed APT repositories over HTTPS. | Refresh pins during maintenance. Use `docker compose build --no-cache` to fetch current OS updates before rebuilding. |
+| Build inputs | The project workflow and composite Action use fixed commit SHAs. Docker base images use fixed OCI index digests. The runtime applies current Debian updates from signed APT repositories over HTTPS and removes the unused system pip installation. | Refresh pins during maintenance. Use `docker compose build --no-cache` to fetch current OS updates before rebuilding. |
 
 ## Dependency results
 
@@ -25,11 +25,14 @@ The audit covered the HTTP application and its authorization boundaries, source 
 
 Key resolved versions include Axios **1.22.0**, Vite **7.3.8**, esbuild **0.28.2**, FastAPI **0.166.0**, Starlette **1.10.0**, aiohttp **3.14.5**, certifi **2026.11.20**, protobuf **7.36.2** and urllib3 **2.8.0**. The Read the Docs requirements export carries the updated hashes. On the supported Node 22 line, use **22.12 or later** for Vite 7.
 
+The separate runtime matrix now tests pytest **9.0.3** and **9.1.0**. PyPI listed the two older test pins as affected, with 9.0.3 as the first fixed version. [pytest advisory](https://github.com/advisories/GHSA-6w46-j5rx-g56g)
+
 The remaining Python advisories concern the optional **ChromaDB 1.5.9** dependency. PyPI did not list fixed versions at audit time. The advisories concern Chroma server interfaces. FlakyDetector's offline RAG adapter uses a local persistent client, and the shared RAG HTTP route is disabled. Omit the `rag` extra if unused, and keep Chroma server endpoints out of shared deployments until a patched version is available. [CVE-2026-45829](https://github.com/advisories/GHSA-f4j7-r4q5-qw2c) · [CVE-2026-45830](https://github.com/advisories/GHSA-2wm9-hf6c-p5cr) · [CVE-2026-45831](https://github.com/advisories/GHSA-xph7-9rjv-w5fr) · [CVE-2026-45833](https://github.com/advisories/GHSA-36p7-vc44-83pf)
 
 ## Verification and remaining work
 
 - Trivy 0.77.0 compared the Linux/amd64 runtime base before and after the Debian upgrade on the same advisory database. The patch removed all 58 findings with a published fixed package version, including seven high-severity findings. The updated base still reported 187 package/advisory matches, including 47 high and zero critical, with no published fixed versions in that scan.
+- The final Linux/amd64 runtime build reproduced those OS results. Trivy reported zero findings across the 19 Python packages it detected in the runtime after unused system pip was removed.
 - Review the matching GitHub Actions run for the two Python artifact jobs, installed wheel and Docker checks, and the four pytest runtime combinations.
 - Keep private credential handling separate from public incident notes. Treat any historical credential finding as requiring rotation at the provider. Follow the project's private reporting channel. [Security policy](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md)
 - Use operator-controlled retention for SQLite and governance audit records. The event page budget applies to execution events. Size limits and child process isolation still rely on ingress and infrastructure controls for shared workloads.

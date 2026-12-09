@@ -7,6 +7,7 @@ accuracy benchmark or a guarantee that every release gate has passed.
 
 - Refresh the Python and Node dependency locks and the hashed Read the Docs export.
   The frontend toolchain now uses Vite 7 and requires Node.js 22.12+ on the supported Node 22 line.
+- Require pytest 9.0.3 or later and run the dedicated CI matrix on pytest 9.0.3 and 9.1.0.
 - Bind source export grants to the authenticating credential and prevent reuse of an
   operator token as a scoped token. Require verified offline attestations for independent reviews.
 - Bound HTTP body reception and event storage and pagination. Move analysis worker output
@@ -15,7 +16,7 @@ accuracy benchmark or a guarantee that every release gate has passed.
 - Require HTTPS for opted-in remote LLM requests and block provider redirects. Package
   only inventoried files and publish only complete SARIF results to Code Scanning.
 - Pin GitHub actions to full commit SHAs and Docker base images to OCI digests.
-  Apply signed Debian OS updates during the runtime image build.
+  Apply signed Debian OS updates and remove unused system pip during the runtime image build.
 
 ## [0.2.2] - working tree; publication not implied
 
