@@ -291,6 +291,8 @@ def test_safe_paths(bad):
     [
         'password="CANARY_SECRET"',
         'token = "CANARY_SECRET"',
+        r'token = "prefix\"CANARY_SECRET"',
+        "-----BEGIN " + "PRIVATE KEY-----\nCANARY_SECRET\n",
         "Authorization: Bearer CANARY_SECRET",
         'url="https://user:CANARY_SECRET@example.invalid"',
         'secret="""CANARY_SECRET\nsecond-line"""',

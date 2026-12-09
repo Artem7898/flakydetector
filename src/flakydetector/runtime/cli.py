@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         events, cursor = db.page(workspace=args.workspace, repo=args.repo, limit=10000)
         if cursor is not None:
-            raise ValueError("Offline replay limit exceeded; use paged export")
+            raise ValueError("Offline replay count or byte limit exceeded; use paged export")
         if session:
             events = [e for e in events if e.run_id == session]
         observations = MonitorEngine().evaluate(events)

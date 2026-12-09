@@ -3,6 +3,20 @@
 Changes to FlakyDetector are recorded here. Entries describe implementation, not an
 accuracy benchmark or a guarantee that every release gate has passed.
 
+## Security maintenance
+
+- Refresh the Python and Node dependency locks and the hashed Read the Docs export.
+  The frontend toolchain now uses Vite 7 and requires Node.js 22.12+ on the supported Node 22 line.
+- Bind source export grants to the authenticating credential and prevent reuse of an
+  operator token as a scoped token. Require verified offline attestations for independent reviews.
+- Bound HTTP body reception and event storage and pagination. Move analysis worker output
+  to a bounded anonymous pipe, and omit full snapshots when source views are disabled.
+- Create new SQLite ledgers with owner-only permissions.
+- Require HTTPS for opted-in remote LLM requests and block provider redirects. Package
+  only inventoried files and publish only complete SARIF results to Code Scanning.
+- Pin GitHub actions to full commit SHAs and Docker base images to OCI digests.
+  Apply signed Debian OS updates during the runtime image build.
+
 ## [0.2.2] - working tree; publication not implied
 
 ### Fixed

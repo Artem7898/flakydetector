@@ -73,6 +73,8 @@ def main() -> None:
             AnalysisDiagnostic.model_validate(d) for d in payload.get("diagnostics", [])
         ),
     )
+    if not payload["include_source_snapshots"]:
+        result = result.model_copy(update={"source_snapshots": ()})
     sys.stdout.write(result.model_dump_json())
 
 

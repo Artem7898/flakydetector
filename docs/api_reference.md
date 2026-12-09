@@ -11,16 +11,16 @@ operator access is convenient, but source return is still disabled unless explic
 | POST /analyze/file | analyze + findings:read | bounded .py multipart file |
 | POST /analyze/directory | analyze + findings:read | bounded .zip, processed in killable child |
 | POST /export | export; source:read additionally for source | analysis, format=json/sarif, include_source, confirm_source |
-| POST /events | events:write | up to 2,000 versioned events; ID conflicts return 409 |
-| GET /events | events:read | repo, cursor, limit; next_cursor pagination |
-| GET /monitors | events:read | repo; observations and attempts; at most 10,000-event replay |
-| GET /stats/{repo} | events:read | explicit populations, nullable metrics and exploratory changes |
+| POST /events | events:write | Up to 2,000 versioned events, 256 KiB of canonical JSON per event. ID conflicts return 409 and oversized events return 413. |
+| GET /events | events:read | Takes repo, cursor and limit. A page contains up to 10,000 events and 4 MB of stored JSON. Use next_cursor to continue. A legacy row larger than the page limit returns 413. |
+| GET /monitors | events:read | Observations and attempts for the repository. A history over 10,000 events or 4 MB of stored JSON returns 413. |
+| GET /stats/{repo} | events:read | Explicit populations, nullable metrics and exploratory changes. The same replay limits apply. |
 | POST /quarantine | quarantine:write | repo/nodeid/source_hash/owner/issue/reason/ttl_days |
 | GET /quarantine | events:read | repo; exact scoped entries |
 | POST /quarantine/{id}/renew | quarantine:write | expected_version, reason, ttl_days |
 | POST /quarantine/{id}/revoke | quarantine:write | expected_version, reason |
 | GET /quarantine/{id}/audit | events:read | versioned actor/entry audit |
-| POST /lifecycle | lifecycle:write | finding lifecycle/review events; actor set by server |
+| POST /lifecycle | lifecycle:write | finding lifecycle/review events; actor set by server. A verified offline review is required for independent precision metrics. |
 
 `workspace=local` is the query default. HTTP history needs `--evidence-db` or `FLAKY_EVIDENCE_DB`;
 without it, history endpoints return 503 instead of invented metrics. Ordinary ingest does not
@@ -43,12 +43,13 @@ source-file hash is a content association, not authenticated repo identity or ca
 
 ## Errors and exports
 
-401 missing/invalid token; 403 missing scope or workspace; 410 expired source view;
+401 missing/invalid token; 403 missing scope or workspace; 408 request body deadline; 410 expired source view;
 413 input/replay limit; 422 invalid/incomplete input; 503 unavailable history/capacity;
 504 hard analysis deadline. Pydantic errors do not echo submitted values. Structured analysis
 errors use the same source policy as success. Sensitive responses use Cache-Control: no-store.
 
 Export JSON returns `classification` and `analysis`. SARIF returns a source-free SARIF object.
-Source-bearing export requires an unmodified server grant, source permission and confirmation;
-changing payload/expiry or restarting the server invalidates the grant. No permanent source
-repository, encryption-at-rest service or login administration panel is created by this API.
+Source-bearing export requires an unmodified server grant, source permission and confirmation.
+Use the same credential for analysis and export. Reanalyze after rotation or a restart.
+For cross-origin browser calls the server answers valid CORS preflights according to its
+configured origins, methods and headers. The subsequent API request uses normal token checks.

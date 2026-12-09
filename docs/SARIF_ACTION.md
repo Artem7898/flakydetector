@@ -37,7 +37,7 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -53,8 +53,8 @@ For source-free downloadable reports without Code Scanning capability, use `uplo
 and remove that write permission. Fork/organization policies may prevent upload. Do not work around
 this by running untrusted head code using `pull_request_target` and privileged credentials.
 The consumer Action rejects that event. Pin action dependencies to reviewed immutable SHAs in
-high-assurance deployments. The included workflow uses upstream release tags and is not a claim
-of a fully pinned software supply chain.
+high-assurance deployments. The project workflow and composite action use full commit SHAs for GitHub actions. Review
+upstream releases and update those references intentionally.
 
 The adapter emits a job summary, bounded command annotations and a SARIF artifact before the final
 policy gate. Exit 1 still preserves the report; exit 2 remains a failure. Code Scanning should be

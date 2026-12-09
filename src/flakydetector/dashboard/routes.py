@@ -12,7 +12,12 @@ from flakydetector.dashboard.models import AnalysisRequest
 from flakydetector.input import InputError, decode
 from flakydetector.models.domain import AnalysisResponse, ValueModel
 from flakydetector.runtime.models import ExecutionEvent
-from flakydetector.runtime.store import EventConflict, EvidenceStore
+from flakydetector.runtime.store import (
+    MAX_EVENT_CURSOR,
+    EventConflict,
+    EventSizeLimit,
+    EvidenceStore,
+)
 from flakydetector.security.grants import issue_source_grant, verify_source_grant
 from flakydetector.security.privacy import safe_path
 from flakydetector.security.projection import project_response
@@ -52,7 +57,7 @@ async def analyze_sources(
     projected = project_response(
         result, ctx.settings, principal, workspace, include_source=include_source
     )
-    projected = issue_source_grant(projected, subject=principal.subject, key=ctx.source_signing_key)
+    projected = issue_source_grant(projected, principal=principal, key=ctx.source_signing_key)
     if projected.status == "error":
         raise HTTPException(422, projected.model_dump(mode="json"))
     return projected
@@ -135,9 +140,7 @@ async def analyze_archive(
         projected = project_response(
             result, ctx.settings, principal, workspace, include_source=include_source
         )
-        projected = issue_source_grant(
-            projected, subject=principal.subject, key=ctx.source_signing_key
-        )
+        projected = issue_source_grant(projected, principal=principal, key=ctx.source_signing_key)
         if projected.status == "error":
             raise HTTPException(422, projected.model_dump(mode="json"))
         return projected
@@ -171,7 +174,7 @@ def export_report(payload: ExportRequest, request: Request, workspace: str = "lo
     if payload.include_source and (
         not verify_source_grant(
             payload.analysis,
-            subject=principal.subject,
+            principal=principal,
             key=context(request).source_signing_key,
         )
     ):
@@ -208,6 +211,15 @@ class EventUpload(ValueModel):
     events: tuple[ExecutionEvent, ...] = Field(max_length=2000)
 
 
+def read_event_page(
+    db: EvidenceStore, *, workspace: str, repo: str, cursor: int = 0, limit: int
+) -> tuple[list[ExecutionEvent], int | None]:
+    try:
+        return db.page(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
+    except EventSizeLimit as exc:
+        raise HTTPException(413, str(exc)) from None
+
+
 @router.post("/events")
 def ingest_events(
     payload: EventUpload, request: Request, workspace: str = "local"
@@ -224,6 +236,8 @@ def ingest_events(
         added, duplicates = store(request).ingest(payload.events, workspace=workspace)
     except EventConflict:
         raise HTTPException(409, "Event ID conflict") from None
+    except EventSizeLimit as exc:
+        raise HTTPException(413, str(exc)) from None
     return {"added": added, "duplicates": duplicates}
 
 
@@ -232,14 +246,14 @@ def events_page(
     request: Request,
     repo: str,
     workspace: str = "local",
-    cursor: int = 0,
+    cursor: int = Query(0, ge=0, le=MAX_EVENT_CURSOR),
     limit: int = Query(1000, ge=1, le=10000),
 ) -> dict[str, Any]:
     from flakydetector.dashboard.main import require
 
     principal = require(request, "events:read", workspace)
-    events, next_cursor = store(request).page(
-        workspace=workspace, repo=repo, cursor=cursor, limit=limit
+    events, next_cursor = read_event_page(
+        store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit
     )
     if not principal.permits("source:read", workspace):
         events = [e.model_copy(update={"traceback": None}) for e in events]
@@ -252,9 +266,11 @@ def monitors(request: Request, repo: str, workspace: str = "local") -> dict[str,
     from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 
     require(request, "events:read", workspace)
-    events, cursor = store(request).page(workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(store(request), workspace=workspace, repo=repo, limit=10000)
     if cursor is not None:
-        raise HTTPException(413, "History exceeds replay limit; use a bounded offline evaluation")
+        raise HTTPException(
+            413, "History exceeds replay count or byte limit; use a bounded offline evaluation"
+        )
     return {
         "schema_version": "1",
         "observations": MonitorEngine().evaluate(events),
@@ -272,9 +288,11 @@ def repository_stats(repo: str, request: Request, workspace: str = "local") -> d
 
     require(request, "events:read", workspace)
     db = store(request)
-    events, cursor = db.page(workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(db, workspace=workspace, repo=repo, limit=10000)
     if cursor is not None:
-        raise HTTPException(413, "History exceeds replay limit; select an offline window")
+        raise HTTPException(
+            413, "History exceeds replay count or byte limit; select an offline window"
+        )
     return {
         "metrics": reliability_metrics(
             events,
@@ -333,6 +351,8 @@ def append_lifecycle(
     event = LifecycleEvent.model_validate(
         {**payload, "workspace": workspace, "actor": actor.subject}
     )
+    if event.independent_review:
+        raise HTTPException(403, "Independent review requires a verified offline attestation")
     return {"added": LifecycleStore(store(request)).append(event, actor=actor.subject)}
 
 

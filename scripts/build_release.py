@@ -7,9 +7,10 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from check_release import MANIFEST, read_release, validate_entries
 
@@ -44,36 +45,70 @@ EXCLUDE = {
 }
 
 
+def source_names(root: Path) -> list[str]:
+    if (root / ".git").exists():
+        names = subprocess.check_output(
+            ["git", "ls-files", "--cached", "--deduplicate", "-z"],
+            cwd=root,
+            timeout=30,
+        )
+        return [os.fsdecode(name) for name in names.split(b"\x00") if name]
+    manifest_path = root / MANIFEST
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("Build from a Git checkout or an extracted FlakyDetector source release")
+    manifest = json.loads(manifest_path.read_bytes())
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("schema_version") != 1
+        or not isinstance(manifest.get("files"), dict)
+    ):
+        raise ValueError("Invalid source release inventory")
+    return list(manifest["files"])
+
+
+def source_entries(root: Path) -> list[tuple[str, bytes]]:
+    entries: list[tuple[str, bytes]] = []
+    for name in sorted(source_names(root)):
+        relative = PurePosixPath(name)
+        if (
+            not relative.parts
+            or relative.is_absolute()
+            or relative.as_posix() != name
+            or ".." in relative.parts
+            or "\\" in name
+            or ":" in name
+        ):
+            raise ValueError(f"Unsafe source inventory path: {name!r}")
+        if any(part in EXCLUDE for part in relative.parts[:-1]):
+            continue
+        if len(relative.parts) == 1:
+            if name not in TOP:
+                continue
+        elif relative.parts[0] not in TREES and not (
+            relative.parts[0] == "dashboard_frontend" and relative.parts[1] in FRONTEND
+        ):
+            continue
+        path = root / relative
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Refusing symlink: {relative}")
+        if path.is_file():
+            entries.append((name, path.read_bytes()))
+    return entries
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    try:
+        entries = source_entries(root)
+        files = validate_entries(entries, require_manifest=False)
+        version = tomllib.loads(files["pyproject.toml"].decode())["project"]["version"]
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise SystemExit(str(exc)) from exc
     if not re.fullmatch("[A-Za-z0-9_.-]+", version):
         raise SystemExit("Unsafe release version")
-    entries: list[tuple[str, bytes]] = []
-    # Walk only allowed trees; do not recursively enumerate a local environment or .git.
-    candidates = [root / name for name in TOP if (root / name).is_file()]
-    for name in (*sorted(TREES), "dashboard_frontend"):
-        for current, dirs, files in os.walk(root / name):
-            dirs[:] = sorted(
-                d for d in dirs if d not in EXCLUDE and (not Path(current, d).is_symlink())
-            )
-            candidates.extend(Path(current, file) for file in sorted(files))
-    for path in sorted(candidates):
-        if path.is_symlink():
-            raise SystemExit(f"Refusing symlink: {path.relative_to(root)}")
-        relative = path.relative_to(root)
-        if relative.parts[0] == "dashboard_frontend" and (
-            len(relative.parts) < 2 or relative.parts[1] not in FRONTEND
-        ):
-            continue
-        entries.append((relative.as_posix(), path.read_bytes()))
-    try:
-        validate_entries(entries, require_manifest=False)
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
     manifest = {
         "schema_version": 1,
         "version": version,

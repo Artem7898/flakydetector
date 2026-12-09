@@ -33,7 +33,7 @@ pass-on-retry is not proof of its cause. `no_known_risk` does not mean stable.
 
 ## Run locally
 
-Use Linux, **Python 3.12 or 3.13** and **Node.js 22**. Other runtimes are not covered by the
+Use Linux, **Python 3.12 or 3.13** and **Node.js 22.12 or later in the 22 line**. Other runtimes are not covered by the
 candidate's complete process/runtime gate. Keep the supplied lockfiles.
 
 ```bash
@@ -159,8 +159,10 @@ Avoid secrets in parametrized test IDs. In the UI select workspace `local` and t
 quarantine changes a gate decision, not the recorded outcome. Static waivers and baselines are
 not runtime quarantine. Renewal preserves the original debt age.
 
-History defaults to at most 10,000 events per HTTP replay. Larger histories require paged
-export and bounded offline processing; a scalable rollup service is not included.
+Each new event is limited to 256 KiB of canonical JSON. Event pages and HTTP replay
+allow up to 10,000 events and 4 MB of stored JSON. Follow `next_cursor` for paged
+history or export larger histories for bounded offline analysis. An oversized legacy
+row returns an error and remains available for offline database inspection.
 Pruning is an explicit operation, not a silently installed scheduler:
 
 ```bash
@@ -172,6 +174,9 @@ This prunes the new execution-event component, **not** every legacy phase table,
 lifecycle or quarantine audit table. Define those retention policies at deployment.
 
 ## Verify the candidate
+
+See the [security audit](docs/security_audit.md) for the dependency refresh, advisory exceptions
+and deployment changes.
 
 ```bash
 uv run --frozen ruff check .

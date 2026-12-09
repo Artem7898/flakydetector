@@ -135,6 +135,7 @@ def test_action_uses_trusted_tool_and_base_not_target_imports(tmp_path):
     result, values = run_action(root, tmp_path, base, event="pull_request")
     assert result.returncode == 0, result.stdout + result.stderr
     assert values["exit_code"] == "0" and (not marker.exists())
+    assert values["complete_sarif"] == values["sarif"]
     sarif = json.loads(Path(values["sarif"]).read_text())
     assert sarif["runs"][0]["results"][0]["baselineState"] == "unchanged"
     assert "CANARY_PRIVATE_VALUE" not in Path(values["sarif"]).read_text()
@@ -147,11 +148,22 @@ def test_action_preserves_risk_exit_and_complete_sarif(tmp_path):
     result, values = run_action(root, tmp_path, base)
     assert result.returncode == 0, result.stdout + result.stderr
     assert values["exit_code"] == "1" and (not marker.exists())
+    assert values["complete_sarif"] == values["sarif"]
     states = [
         r["baselineState"]
         for r in json.loads(Path(values["sarif"]).read_text())["runs"][0]["results"]
     ]
     assert set(states) == {"new", "unchanged"}
+
+
+def test_incomplete_scan_preserves_artifact_but_withholds_code_scanning_upload(tmp_path):
+    root, _, base = repository(tmp_path)
+    (root / "test_incomplete.py").write_text("def test_invalid(:\n")
+    result, values = run_action(root, tmp_path, base)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert values["exit_code"] == "2"
+    assert Path(values["sarif"]).is_file()
+    assert "complete_sarif" not in values
 
 
 def test_privileged_pull_request_target_is_rejected(tmp_path):

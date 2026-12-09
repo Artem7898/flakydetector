@@ -8,23 +8,40 @@ from collections.abc import Callable
 from pathlib import PurePosixPath
 
 # Hooks run before every source-bearing serialization, including error responses.
-_PRIVATE_KEY = re.compile(
-    "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.S
-)
+_PRIVATE_KEY_MARKER = re.compile(r"-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----")
 _ASSIGNMENT = re.compile(
-    '(?ix)([\\w"\']*(?:password|passwd|secret|token|api[_-]?key|credential|private[_-]?key)[\\w"\']*\\s*[:=]\\s*)(""".*?"""|\\x27\\x27\\x27.*?\\x27\\x27\\x27|"[^"\\n]*"|\\x27[^\\x27\\n]*\\x27|[^\\s,;#}\\]]+)',
+    r"""(?ix)(?<![\w"'-])(?=[\w"'-]*(?:password|passwd|secret|token|api[_-]?key|credential|private[_-]?key))"""
+    r"""([\w"'-]+\s*[:=]\s*)"""
+    r'("{3}.*?"{3}|\x27{3}.*?\x27{3}|"(?:\\[^\n]|[^"\\\n])*"|\x27(?:\\[^\n]|[^\x27\\\n])*\x27|[^\s,;#}\]]+)',
     re.S,
 )
 _BEARER = re.compile("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+")
-_URL_CREDENTIALS = re.compile("(https?://)[^\\s/@]+:[^\\s/@]+@", re.I)
+_URL_CREDENTIALS = re.compile(r"(https?://)[^\s/:@]+:[^\s/@]+@", re.I)
 _KNOWN_TOKEN = re.compile(
     "\\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16})\\b",
 )
 
 
-def _mask(match: re.Match[str]) -> str:
-    # Preserve line numbering for source navigation, but not secret bytes.
-    return "[REDACTED]" + "\n" * match.group(0).count("\n")
+def _redact_private_keys(value: str) -> str:
+    parts: list[str] = []
+    cursor = 0
+    start: int | None = None
+    for marker in _PRIVATE_KEY_MARKER.finditer(value):
+        if start is None:
+            if marker[1] == "BEGIN":
+                start = marker.start()
+            continue
+        if marker[1] == "END":
+            parts.extend(
+                (value[cursor:start], "[REDACTED]", "\n" * value.count("\n", start, marker.end()))
+            )
+            cursor = marker.end()
+            start = None
+    if start is not None:
+        parts.extend((value[cursor:start], "[REDACTED]", "\n" * value.count("\n", start)))
+    else:
+        parts.append(value[cursor:])
+    return "".join(parts)
 
 
 def _redactor_result_text(value: object) -> str:
@@ -35,7 +52,7 @@ def _redactor_result_text(value: object) -> str:
 
 
 def redact(value: str, hooks: tuple[Callable[[str], str], ...] = ()) -> str:
-    value = _PRIVATE_KEY.sub(_mask, value)
+    value = _redact_private_keys(value)
     value = _ASSIGNMENT.sub(
         lambda m: m.group(1) + '"[REDACTED]"' + "\n" * m.group(2).count("\n"), value
     )

@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from importlib import import_module
 from pathlib import Path
 from typing import Literal, Protocol, cast
+from urllib.parse import urlsplit
 
 from pydantic import Field
 
@@ -42,6 +43,10 @@ class AdvisoryRecord(ValueModel):
 
 class Completion(Protocol):
     def __call__(self, *, model: str, system: str, prompt: str) -> str: ...
+
+
+class ProviderConfigurationError(ValueError):
+    pass
 
 
 def redact(value: str) -> str:
@@ -139,11 +144,39 @@ def analyze_dataset(
     return (successes, failures)
 
 
-def openai_completion(base_url: str, api_key: str) -> Completion:
+def openai_completion(base_url: str, api_key: str, *, allow_remote: bool = False) -> Completion:
+    try:
+        endpoint = urlsplit(base_url)
+        port = endpoint.port
+    except ValueError:
+        raise ProviderConfigurationError("Invalid provider URL") from None
+    if (
+        endpoint.scheme not in {"http", "https"}
+        or not endpoint.hostname
+        or endpoint.username is not None
+        or endpoint.password is not None
+        or endpoint.query
+        or endpoint.fragment
+        or port == 0
+        or any(ord(char) <= 32 for char in base_url)
+    ):
+        raise ProviderConfigurationError(
+            "Provider URL must be HTTP(S) without embedded credentials, queries or fragments"
+        )
+    loopback = endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+    if not loopback and (not allow_remote or endpoint.scheme != "https"):
+        raise ProviderConfigurationError(
+            "Remote source transmission requires --allow-remote and HTTPS"
+        )
+
     module = import_module("openai")
     # Keep optional SDK types at one boundary; validate its external response before use.
     create_client = cast(Callable[..., object], module.OpenAI)
-    client = create_client(base_url=base_url, api_key=api_key, timeout=60, max_retries=2)
+    create_transport = cast(Callable[..., object], import_module("httpx").Client)
+    transport = create_transport(timeout=60, follow_redirects=False, trust_env=not loopback)
+    client = create_client(
+        base_url=base_url, api_key=api_key, timeout=60, max_retries=2, http_client=transport
+    )
 
     class Client(Protocol):
         @property

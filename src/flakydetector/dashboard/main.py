@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 from collections.abc import AsyncGenerator
@@ -38,38 +39,73 @@ from flakydetector.workers.supervisor import (
 
 
 class BodyLimitMiddleware:
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int,
+        *,
+        max_in_flight: int = 4,
+        timeout_seconds: float = 30,
+    ) -> None:
         self.app, self.max_bytes = (app, max_bytes)
+        self.max_in_flight = max_in_flight
+        self.timeout_seconds = timeout_seconds
+        self.active = 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
+        # These routes do not consume request bodies. In particular, an upload must
+        # not occupy the capacity needed for a health check or CORS preflight.
+        if scope["type"] != "http" or scope["method"] in {"GET", "HEAD", "OPTIONS"}:
             await self.app(scope, receive, send)
             return
-        messages: list[Message] = []
-        total = 0
-        while True:
-            message = await receive()
-            messages.append(message)
-            if message["type"] == "http.disconnect":
-                break
-            if message["type"] == "http.request":
-                total += len(message.get("body", b""))
-                if total > self.max_bytes:
-                    await JSONResponse({"detail": "Request byte limit exceeded"}, status_code=413)(
-                        scope,
-                        receive,
-                        send,
-                    )
-                    return
-                if not message.get("more_body", False):
-                    break
-        pending = iter(messages)
+        # The check and increment run without yielding to other requests.
+        if self.active >= self.max_in_flight:
+            await JSONResponse({"detail": "Request body capacity exhausted"}, status_code=503)(
+                scope, receive, send
+            )
+            return
+        self.active += 1
+        try:
+            body = bytearray()
+            too_large = False
+            try:
+                async with asyncio.timeout(self.timeout_seconds):
+                    while True:
+                        message = await receive()
+                        if message["type"] == "http.disconnect":
+                            return
+                        chunk = message.get("body", b"")
+                        if len(body) + len(chunk) > self.max_bytes:
+                            too_large = True
+                            break
+                        body.extend(chunk)
+                        if not message.get("more_body", False):
+                            break
+            except TimeoutError:
+                await JSONResponse({"detail": "Request body deadline exceeded"}, status_code=408)(
+                    scope, receive, send
+                )
+                return
+            if too_large:
+                await JSONResponse({"detail": "Request byte limit exceeded"}, status_code=413)(
+                    scope, receive, send
+                )
+                return
+            buffered: bytes | None = bytes(body)
+            del body
 
-        async def replay() -> Message:
-            message = next(pending, None)
-            return message if message is not None else await receive()
+            async def replay() -> Message:
+                nonlocal buffered
+                if buffered is None:
+                    return await receive()
+                message: Message = {"type": "http.request", "body": buffered, "more_body": False}
+                buffered = None
+                return message
 
-        await self.app(scope, replay, send)
+            # The downstream parser and endpoint may still retain the buffered body.
+            await self.app(scope, replay, send)
+        finally:
+            self.active -= 1
 
 
 @dataclass(slots=True)
@@ -105,10 +141,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     options = settings or Settings.from_env()
     credentials = load_credentials(options.credentials_file)
     if options.api_token:
+        digest = hashlib.sha256(options.api_token.encode()).hexdigest()
+        if any(credential.digest == digest for credential in credentials):
+            raise ValueError("The operator token must differ from every scoped credential")
         credentials = (
             *credentials,
             Credential(
-                hashlib.sha256(options.api_token.encode()).hexdigest(),
+                digest,
                 Principal("operator", frozenset({"local"}), SCOPES),
             ),
         )
@@ -143,13 +182,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/openapi.json",
     )
     api.state.context = ctx
+    api.add_middleware(BodyLimitMiddleware, max_bytes=options.max_archive_bytes + 65536)
     api.add_middleware(
         CORSMiddleware,
         allow_origins=list(options.cors_origins),
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "Authorization"],
     )
-    api.add_middleware(BodyLimitMiddleware, max_bytes=options.max_archive_bytes + 65536)
 
     async def security_boundary(request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
@@ -164,8 +203,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=400,
                 headers={"Cache-Control": "no-store"},
             )
-        if path.startswith("/api/v1"):
-            origin = request.headers.get("origin")
+        is_api = path == "/api/v1" or path.startswith("/api/v1/")
+        peer = request.client.host if request.client else ""
+        if is_api and options.profile == "local" and not is_loopback(peer):
+            return JSONResponse(
+                {
+                    "detail": "Local profile accepts loopback clients only; configure shared profile explicitly",
+                },
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        origin = request.headers.get("origin")
+        preflight = (
+            request.method == "OPTIONS"
+            and origin is not None
+            and "access-control-request-method" in request.headers
+        )
+        # CORSMiddleware validates preflight origins, methods and headers. Browsers
+        # send the actual API call with authorization only after that policy check.
+        if is_api and not preflight:
             if (
                 origin
                 and request.method not in {"GET", "HEAD", "OPTIONS"}
@@ -174,15 +230,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 return JSONResponse(
                     {"detail": "Origin is not permitted"},
-                    status_code=403,
-                    headers={"Cache-Control": "no-store"},
-                )
-            peer = request.client.host if request.client else ""
-            if options.profile == "local" and (not is_loopback(peer)):
-                return JSONResponse(
-                    {
-                        "detail": "Local profile accepts loopback clients only; configure shared profile explicitly",
-                    },
                     status_code=403,
                     headers={"Cache-Control": "no-store"},
                 )

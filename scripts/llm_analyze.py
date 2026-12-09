@@ -5,10 +5,9 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-from urllib.parse import urlparse
 
 from flakydetector.dataset.records import DatasetRecord
-from flakydetector.llm import analyze_dataset, openai_completion
+from flakydetector.llm import ProviderConfigurationError, analyze_dataset, openai_completion
 
 
 def main() -> None:
@@ -25,11 +24,16 @@ def main() -> None:
         help="Allow sending source/tracebacks to a non-loopback endpoint",
     )
     args = parser.parse_args()
-    if (
-        urlparse(args.base_url).hostname not in {"localhost", "127.0.0.1", "::1"}
-        and not args.allow_remote
-    ):
-        parser.error("Remote source transmission requires --allow-remote")
+    try:
+        complete = openai_completion(
+            args.base_url,
+            os.getenv("OPENAI_API_KEY") or "local-no-auth",
+            allow_remote=args.allow_remote,
+        )
+    except ProviderConfigurationError as exc:
+        parser.error(str(exc))
+    except Exception as exc:
+        raise SystemExit(f"Provider initialization failed ({type(exc).__name__})") from None
     records = [
         DatasetRecord.model_validate_json(line)
         for line in args.input.read_bytes().splitlines()
@@ -39,7 +43,7 @@ def main() -> None:
         records,
         args.output,
         model=args.model,
-        complete=openai_completion(args.base_url, os.getenv("OPENAI_API_KEY") or "local-no-auth"),
+        complete=complete,
     )
     print(f"completed={ok} errors={errors}; explanations are unverified hypotheses")
     if errors:

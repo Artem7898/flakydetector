@@ -7,7 +7,7 @@
 
 ## Запуск
 
-Linux, Python 3.12/3.13, Node.js 22. Команды выполняются в новой распаковке исходников.
+Linux, Python 3.12/3.13, Node.js 22.12 или новее в ветке 22. Команды выполняются в новой распаковке исходников.
 
 ```bash
 uv sync --locked --extra api --extra dev --extra ml --extra github --extra docs

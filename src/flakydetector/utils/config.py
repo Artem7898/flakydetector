@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
@@ -27,7 +27,7 @@ class Settings:
     worker_output_bytes: int = 32000000
     model_path: Path | None = None
     rag_path: Path | None = None
-    api_token: str | None = None
+    api_token: str | None = field(default=None, repr=False)
     credentials_file: Path | None = None
     profile: Literal["local", "shared"] = "local"
     allow_remote: bool = False
