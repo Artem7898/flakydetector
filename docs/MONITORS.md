@@ -45,7 +45,7 @@ They do not change external services or randomness. Use `--flaky-trail-experimen
 `--flaky-trail-treatment-axis` and `--flaky-trail-treatment` only for deliberately controlled
 experiments; see `pytest --help` for the exact currently installed flags.
 
-The required CI matrix covers Python 3.12/3.13 and pytest 8.4.2/9.0.2 with xdist, rerunfailures
+The required CI matrix covers Python 3.12/3.13 and pytest 9.0.3/9.1.0 with xdist, rerunfailures
 and pytest-asyncio. Version records are uploaded. Missing required plugins cause failure,
 not an implicit green skip. Until this matrix actually runs, its YAML is not compatibility evidence.
 

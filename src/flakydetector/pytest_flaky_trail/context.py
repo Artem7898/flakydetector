@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import sys
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -83,11 +84,21 @@ def hash_value(value: object) -> str:
 def execution_snapshot(config: pytest.Config, order: list[str]) -> dict[str, JsonValue]:
     unavailable: list[JsonValue] = []
     ini: dict[str, JsonValue] = {}
-    for name in sorted(KNOWN_INI | set(config.inicfg)):
+    # getini() returns effective values but does not enumerate configured keys.
+    # On pytest 9.1, enumerate them through the compatibility API without
+    # changing how the user's warning policy applies to test collection.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r"config\.inicfg is deprecated",
+            category=pytest.PytestDeprecationWarning,
+        )
+        configured_ini = set(config.inicfg)
+    for name in sorted(KNOWN_INI | configured_ini):
         try:
             value: object = config.getini(name)
         except ValueError:
-            if name in config.inicfg:
+            if name in configured_ini:
                 unavailable.append(f"ini:{name}")
             # An absent optional plugin has no registered default.
             continue
