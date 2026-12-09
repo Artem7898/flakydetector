@@ -1,4 +1,4 @@
-"""Real multipart handlers/child processes for the upload and product-number correction."""
+"""Check multipart upload behavior and the published product version."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def test_syntax_error_is_structured_and_does_not_echo_uploaded_source(client):
 
 
 def test_product_metadata_health_openapi_and_sarif_agree(client):
-    assert __version__ == "0.2.2"
+    assert __version__ == "0.2.3"
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
     packages = [p for p in lock["package"] if p["name"] == "flakydetector"]

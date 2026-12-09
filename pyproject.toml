@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flakydetector"
-version = "0.2.2"
+version = "0.2.3"
 description = "Explainable static test-risk analysis and comparable pytest execution evidence"
 readme = "README.md"
 license = "MIT"

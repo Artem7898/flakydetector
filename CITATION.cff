@@ -7,13 +7,13 @@ authors:
     given-names: "Artem"
     orcid: "https://orcid.org/0009-0007-6740-7242"
 license: MIT
-version: "0.2.2"
+version: "0.2.3"
 repository-code: "https://github.com/Artem7898/flakydetector"
 url: "https://github.com/Artem7898/flakydetector"
 abstract: >-
   A Python toolkit for explainable static test-risk analysis, attributable
   evidence, and comparable pytest execution observations. Static risks are
-  not proof of intermittent failure. This version is a release candidate.
+  evidence to investigate alongside comparable execution records.
 keywords:
   - python
   - pytest

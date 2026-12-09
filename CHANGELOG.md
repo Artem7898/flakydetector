@@ -3,7 +3,7 @@
 Changes to FlakyDetector are recorded here. Entries describe implementation, not an
 accuracy benchmark or a guarantee that every release gate has passed.
 
-## Security maintenance
+## [0.2.3] - 2026-12-09
 
 - Refresh the Python and Node dependency locks and the hashed Read the Docs export.
   The frontend toolchain now uses Vite 7 and requires Node.js 22.12+ on the supported Node 22 line.

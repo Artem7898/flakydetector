@@ -16,6 +16,7 @@ The application uses API and feature semantic schemas **3.0.0**, legacy trail sc
 
 api_reference
 CAPABILITY_MATRIX
+MIGRATION_0.2.3
 MIGRATION_0.2.2
 MONITORS
 SARIF_ACTION
