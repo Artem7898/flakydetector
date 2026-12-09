@@ -188,8 +188,10 @@ python scripts/verify_release.py artifacts/flakydetector-0.2.2.zip \
 
 The GitHub gate also requires real pytest/xdist/rerunfailures combinations. Missing plugins may
 skip local integration cases, but cannot silently pass the mandatory matrix. The SARIF schema
-check downloads the official OASIS schema and records its digest. A schema-valid file is not
-proof that GitHub accepted an upload; actual Code Scanning ingestion is a separate acceptance test.
+check downloads the official Errata 01 schema from a pinned OASIS Technical Committee revision
+and verifies its SHA-256. For offline validation, pass `--schema` with a reviewed local copy.
+A schema-valid file is not proof that GitHub accepted an upload; actual Code Scanning ingestion
+is a separate acceptance test.
 
 Verification belongs beside the exact archive. Historical reports, synthetic rule examples,
 JSX transpilation and Node-only tests do not certify Docker, a browser, an installed wheel or

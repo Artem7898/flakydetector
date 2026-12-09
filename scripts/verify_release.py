@@ -169,7 +169,15 @@ def main() -> None:
         failed |= bool(changed)
     report["status"] = "failed" if failed else "partial" if args.without_docker else "passed"
     (output / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2), flush=True)
+    if failed:
+        failed_checks = ", ".join(
+            str(check["name"]) for check in checks if check["status"] in {"blocked", "failed"}
+        )
+        print(
+            f"Verification failed: {failed_checks}. See verification.json and check logs.",
+            file=sys.stderr,
+        )
     raise SystemExit(1 if failed else 0)
 
 
