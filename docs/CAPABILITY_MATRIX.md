@@ -11,7 +11,7 @@ cannot certify independent precision, calibrated confidence or production isolat
 | 003 privacy | Source-free defaults, redaction hooks, safe errors, confirmed expiring source exports | Best-effort secrets; exported files cannot be remotely erased |
 | 004 process/input | Killable resource-limited Linux child; bounded ZIP/path validation | Not a full FS/network sandbox; hardened container/ingress acceptance remains |
 | 005 Finding IR | Stable IDs, 23 rule IDs, evidence/limitations, fixture associations | Arbitrary rename/refactor identity not guaranteed |
-| 006 SARIF | Source-free 2.1.0 emitter and mandatory official-schema CI script | Official-schema download and actual GitHub ingestion must run |
+| 006 SARIF | Source-free 2.1.0 emitter and mandatory CI validation against the SHA-256-pinned OASIS Errata 01 schema | Actual GitHub ingestion remains a separate acceptance check |
 | 007 baseline | Trusted revision/scope, new/worsened/existing/resolved/inconclusive policy | Static waiver governance and automated long-lived baseline review are separate |
 | 008 consumer Action | Trusted analyzer isolation, trusted-base scan, summary/annotations/artifact/upload | Live consumer/fork/private-repository runs; no automatic PR-comment lifecycle |
 | 009 events | Versioned raw events, idempotency/conflicts, provenance components and HTTP ingest | Operator context not independent attestation; no arbitrary telemetry source trust |
