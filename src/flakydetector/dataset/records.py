@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -15,6 +16,8 @@ from pydantic import Field, model_validator
 from flakydetector.models.domain import ValueModel
 from flakydetector.utils.provenance import source_fingerprint
 
+DEFAULT_MIN_RUNS = 5
+
 
 class DatasetRecord(ValueModel):
     repo: str
@@ -26,6 +29,8 @@ class DatasetRecord(ValueModel):
     failed: int = Field(ge=0)
     ignored: int = Field(ge=0)
     runs_total: int = Field(ge=0)
+    min_runs: int = Field(default=DEFAULT_MIN_RUNS, ge=2)
+    snapshot_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     observation: Literal["observed_flaky", "observed_pass", "observed_fail", "inconclusive"]
     label: Literal[0, 1] | None
     reviewed: bool = False
@@ -34,6 +39,25 @@ class DatasetRecord(ValueModel):
     context_sources: dict[str, str] = Field(default_factory=dict)
     source_code: str | None = None
     sample_tracebacks: tuple[str, ...] = ()
+
+    def snapshot_fingerprint(self) -> str:
+        """Bind recorded counts and identity to the exact exported source and fixtures."""
+        snapshot = {
+            "format": "flakydetector-benchmark-v1",
+            "repo": self.repo,
+            "nodeid": self.nodeid,
+            "source_hash": self.source_hash,
+            "environment_hash": self.environment_hash,
+            "provenance_version": self.provenance_version,
+            "min_runs": self.min_runs,
+            "passed": self.passed,
+            "failed": self.failed,
+            "ignored": self.ignored,
+            "source_code": self.source_code,
+            "context_sources": self.context_sources,
+        }
+        encoded = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(encoded).hexdigest()
 
     @model_validator(mode="after")
     def consistent_observation(self) -> Self:
@@ -81,7 +105,7 @@ def extract_function_source(file_path: Path, qualified_name: str) -> str | None:
 
 
 def export_records(
-    db_path: Path, source_root: Path, *, min_runs: int = 5
+    db_path: Path, source_root: Path, *, min_runs: int = DEFAULT_MIN_RUNS
 ) -> Iterator[DatasetRecord]:
     if min_runs < 2:
         raise ValueError("At least two comparable attempts are required")
@@ -143,7 +167,8 @@ def export_records(
                 AND t.traceback IS NOT NULL AND t.traceback != '' ORDER BY t.traceback LIMIT 2""",
                 (row["repo_name"], nodeid, row["source_hash"], row["environment_hash"]),
             ).fetchall()
-            yield DatasetRecord(
+            record = DatasetRecord(
+                min_runs=min_runs,
                 repo=str(row["repo_name"]),
                 nodeid=nodeid,
                 source_hash=str(row["source_hash"]),
@@ -159,6 +184,11 @@ def export_records(
                 context_sources=context_sources,
                 sample_tracebacks=tuple(str(r[0])[:8000] for r in traces),
             )
+            if source is not None:
+                record = record.model_copy(
+                    update={"snapshot_sha256": record.snapshot_fingerprint()}
+                )
+            yield record
 
 
 def write_dataset(records: Iterator[DatasetRecord], target: Path) -> None:

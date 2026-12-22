@@ -88,7 +88,7 @@ def test_f02_class_and_parameter_are_not_confused_with_other_tests():
 
 
 def reviewed(repo, code, nodeid="test_case.py::test_case", label=0):
-    return DatasetRecord(
+    record = DatasetRecord(
         repo=repo,
         nodeid=nodeid,
         source_hash=hashlib.sha256(code.encode()).hexdigest(),
@@ -105,6 +105,7 @@ def reviewed(repo, code, nodeid="test_case.py::test_case", label=0):
         root_causes=("timing",) if label else (),
         source_code=code,
     )
+    return record.model_copy(update={"snapshot_sha256": record.snapshot_fingerprint()})
 
 
 def test_f04_unrelated_helpers_cannot_hide_target_clones():

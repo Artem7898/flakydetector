@@ -1,37 +1,72 @@
-> **0.2.2:** static regression corpus tooling is added; no independent benchmark was conducted. Observed intermittent behavior is separate from causal labels: an unknown root cause is valid. Old protocol requirements for positive causal labels are superseded. See [capability matrix](CAPABILITY_MATRIX.md).
-
-> **0.2.1rc1:** execution records must carry provenance version 3. Clone guards now hash the selected target test AST. Old 0.2.0 hashes/labels/model manifests are not silently upgraded. No independent reviewed benchmark was run for this candidate; the protocol below describes required work, not measured accuracy.
-
 # Reproducible evaluation protocol
 
-The previous synthetic 120-example experiment does not establish production accuracy or causation. In particular, feature importance for fixture `yield` does not demonstrate that its absence causes flakiness. New inference models must not repair broken instrumentation by learning its defects.
+The earlier synthetic 120-example experiment cannot establish production accuracy or causation.
+For example, a feature importance score for fixture `yield` cannot establish that omitting it
+causes a failure. No independent benchmark results accompany this protocol. The
+[capability matrix](CAPABILITY_MATRIX.md) describes the separate static regression corpus.
 
 ## Data and independent review
 
-1. Fix a repository revision and source fingerprint. Record dependencies, Python/platform, seed, collection order, worker configuration and external-service snapshot. Repeated executions are comparable only under the declared experimental conditions. If varying seed/order deliberately, retain strata and provenance rather than silently pooling them.
-2. Record all setup/call/teardown phases. Keep passed, failed/error, skipped, xfailed/xpassed, unknown and incomplete distinct. Export requires at least five comparable terminal attempts by default. This threshold is an observation policy, not statistical proof of stability.
-3. Distinguish all-observed-passed, always-failing and intermittently-failing. Only the latter has observed binary label 1. Exported labels remain unreviewed. Independently inspect causes; populate `reviewed=true`, `review_notes` and `root_causes` for positive labels without consulting the rules being evaluated. Preserve source and ancestor fixture context. Do not derive causes from a rule name, feature importance or LLM hypothesis.
-4. Hold out entire repositories for validation and test. Remove template clones across splits. The implemented conservative AST normalization removes names and literal values; it catches normalized templates but is not a general semantic-clone detector. Review false grouping and transformed clones independently. Each split must contain both labels.
+1. Fix the repository revision and record the source fingerprint, dependencies, Python version,
+   platform, seed, collection order, worker configuration and external service snapshot.
+   Keep deliberately varied seed or order treatments in separate groups.
+2. Record setup, call and teardown outcomes. Only passed and failed/error terminal attempts
+   contribute to `runs_total`. Skipped, xfailed, xpassed, unknown and incomplete attempts stay
+   outside this count. Retries may be correlated. Five comparable attempts are required by
+   default. An all-pass history does not establish stability.
+3. Export the observations from the original source tree. Each row starts unreviewed. Only a
+   mix of passed and failed/error attempts receives label 1. All-pass and all-fail groups
+   receive label 0 if they meet the same threshold. Inconclusive rows have no binary label.
+4. Review the observed outcomes and context independently before setting `reviewed=true`
+   and writing nonblank `review_notes`. **An unknown cause is valid even for label 1.**
+   Leave `root_causes` empty unless separate evidence supports a cause. Keep hypotheses
+   about causes separate from confirmed labels. Rule names, feature importance and LLM
+   suggestions alone cannot establish a cause.
+5. Hold out whole repositories for validation and testing, with both classes in each split.
+   Check for template clones across splits. The guard normalizes names and literal values
+   in the selected test AST. Review possible false groupings and transformed clones manually.
+
+## Export and reload
+
+Run extraction on a trusted checkout with the matching legacy v3 ledger.
+
+```bash
+uv run --frozen python scripts/extract_dataset.py --db data/trails.db \
+  --source-root . --min-runs 5 --output data/unreviewed.jsonl
+```
+
+The exporter compares the tree fingerprint with `source_hash` before capturing the module
+and ancestor fixtures. The separate `snapshot_sha256` covers the module text, context
+sources, full node ID, repository, tree and environment hashes, provenance version,
+outcome counts and export threshold. Changing review fields leaves it intact. The digest
+detects accidental mismatches and supplies no proof of origin. Store exports privately,
+as they include code and may contain local tracebacks.
+
+Benchmark preparation requires provenance version 3 and verifies each snapshot again.
+For older JSONL missing the digest, export from the original ledger and matching tree,
+then review the new rows. Each row must satisfy both its exported `min_runs` and the
+training command's `--min-runs`. Each threshold defaults to 5 and must be at least 2.
+The report records the training threshold and the set of export thresholds.
 
 ## Shared features and comparisons
 
 `FEATURE_NAMES`, semantic schema version and its hash identify the same 42 dimensions in training and serving. Vectors contain source/log counts, confidences, categories, ratios and **used** fixture features. There is no traceback keyword appended as a target-leaking feature. Training currently uses static source evidence only; logging-derived feature dimensions are zero when no log evidence is supplied, just as in the API.
 
-`train_model.py` refuses to run without a reviewed dataset and explicit validation/test repository lists. It rejects incomplete source/fixture analysis, duplicates, monoclass splits and detected template leakage. It compares the default CLI high/critical-severity rule decision, depth-3 decision-tree tabular baseline, constant prevalence baseline and CatBoost. CatBoost keeps early stopping and seed 42. This is evaluation infrastructure; no production dataset/model is bundled.
+`train_model.py` refuses to run without a reviewed dataset and explicit validation/test repository lists. It rejects incomplete source/fixture analysis, duplicates, monoclass splits and detected template leakage. It compares the default CLI high/critical-severity rule decision, depth-3 decision-tree tabular baseline, constant prevalence baseline and CatBoost. CatBoost keeps early stopping and seed 42. Install the ML extra before training. The repository ships no production dataset or model.
 
 ```bash
-uv run --extra ml python scripts/train_model.py --dataset data/reviewed.jsonl \
+uv run --frozen python scripts/train_model.py --dataset data/reviewed.jsonl --min-runs 5 \
   --validation-repo owner/validation --test-repo owner/heldout \
   --output data/candidate.cbm --report data/evaluation.json
 ```
 
 ## Required reporting
 
-The report records dataset hash, schema hash, split identities, seed, ROC-AUC, average precision, precision/recall at the frozen default 0.7 CI threshold, false-positive rate, uncalibrated Brier score, descriptive reliability bins, all-observed-passed-suite false positives, recall by reviewed cause, baseline results and accepted/submitted analysis coverage. Current preparation is fail-closed: an unresolvable record aborts the benchmark, rather than improving measured accuracy by silently dropping it.
+The report records dataset hash, schema hash, split identities, seed, ROC-AUC, average precision, precision/recall at the frozen default 0.7 CI threshold, false-positive rate, uncalibrated Brier score, descriptive reliability bins, all-observed-passed-suite false positives, recall by reviewed cause, baseline results and accepted/submitted analysis coverage. An unresolvable record aborts the benchmark to prevent silent selection bias.
 
 Real-world release review additionally needs externally validated stable-suite membership, calibration analysis and repository-level confidence intervals and repeated holdouts at realistic prevalence. Sample confidence is not established by a handful of synthetic examples. Calibration must use data separate from training and the final test set; the adapter currently rejects manifests claiming a calibration implementation it cannot execute. It exposes raw scores with `calibrated_probability=null`.
 
-The script writes its evaluation report before checking the minimum precision/recall gate. A failed gate does not save a new inference artifact. The script's candidate success is **not** a substitute for external dataset/protocol review. Deployment only accepts a matching feature schema/checksum and an evaluated manifest; reviewers must additionally approve the report and dataset. No new deployment model was trained during remediation. A tiny temporary model is used solely to regression-test save/load compatibility.
+The script writes its evaluation report before checking the minimum precision/recall gate. A failed gate does not save a new inference artifact. Deployment requires a matching feature schema, checksum and evaluated manifest. Reviewers must additionally approve the report and dataset. No new deployment model was trained during remediation. A tiny temporary model is used solely to regression-test save/load compatibility.
 
 ## Sources used to verify adapter contracts
 
