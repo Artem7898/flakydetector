@@ -7,12 +7,14 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
+from flakydetector.analyzer.fixture_parser import SHARED_SCOPES
 from flakydetector.analyzer.syntax import (
     Function,
     argument,
     character_column,
     dotted,
     imports,
+    opening_path,
     resolve,
     scope_nodes,
 )
@@ -31,6 +33,7 @@ CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WS
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
+TASK_FACTORIES = {"asyncio.create_task", "asyncio.ensure_future", "asyncio.Task"}
 RANDOM_CALLS = {
     "random.random",
     "random.randint",
@@ -161,7 +164,7 @@ def enrich_patterns(
                     (
                         k.arg == "scope"
                         and isinstance(k.value, ast.Constant)
-                        and (k.value.value in {"session", "module", "class"})
+                        and (k.value.value in SHARED_SCOPES)
                         for k in dec.keywords
                     ),
                 )
@@ -306,8 +309,10 @@ def enrich_patterns(
                 if (
                     owner in CACHE_CLIENTS
                     and method in {"set", "add", "incr", "hset"}
-                    and expr.args
-                    and isinstance(expr.args[0], ast.Constant)
+                    and isinstance(
+                        argument(expr, 0, "key" if owner.startswith("pymemcache.") else "name"),
+                        ast.Constant,
+                    )
                 ):
                     add(
                         expr,
@@ -322,6 +327,14 @@ def enrich_patterns(
                     and method in {"execute", "commit", "add", "flush"}
                     and shared_scope
                 ):
+                    query = argument(expr, 0, "sql")
+                    read_only = (
+                        owner == "sqlite3.connect"
+                        and method == "execute"
+                        and isinstance(query, ast.Constant)
+                        and isinstance(query.value, str)
+                        and query.value.lstrip().upper().split(maxsplit=1)[:1] == ["SELECT"]
+                    )
                     rollback = any(
                         (
                             isinstance(n, ast.Try)
@@ -339,27 +352,28 @@ def enrich_patterns(
                             for n in nodes
                         ),
                     )
-                    if not rollback:
+                    if not rollback and not read_only:
                         add(
                             expr,
                             "shared_database",
                             C.GLOBAL_STATE,
                             S.MEDIUM,
-                            "Shared-scope database fixture has writes without a visible rollback",
+                            "Shared-scope database operation may write without a visible rollback",
                             "Use an isolated transaction/DB and demonstrate reset across tests",
                         )
-                if (
-                    name in {"open", "builtins.open"}
-                    and expr.args
-                    and isinstance(expr.args[0], ast.Constant)
-                    and isinstance(expr.args[0].value, str)
-                ):
-                    mode = (
-                        expr.args[1].value
-                        if len(expr.args) > 1 and isinstance(expr.args[1], ast.Constant)
-                        else "r"
-                    )
-                    if isinstance(mode, str) and any(c in mode for c in "wax+"):
+                path_call = opening_path(expr, aliases)
+                if name in {"open", "builtins.open"} or path_call is not None:
+                    mode = argument(expr, 0 if path_call else 1, "mode")
+                    parts = path_call.args if path_call else [argument(expr, 0, "file")]
+                    if (
+                        parts
+                        and all(
+                            isinstance(p, ast.Constant) and isinstance(p.value, str) for p in parts
+                        )
+                        and isinstance(mode, ast.Constant)
+                        and isinstance(mode.value, str)
+                        and any(c in mode.value for c in "wax+")
+                    ):
                         add(
                             expr,
                             "fixed_file_path",
@@ -436,14 +450,8 @@ def enrich_patterns(
                                 bind(t.id, rhs, state)
                                 if random_value:
                                     state.random_values.add(t.id)
-                                if isinstance(value, ast.Call):
-                                    name = rhs[0]
-                                    if name in {
-                                        "asyncio.create_task",
-                                        "asyncio.ensure_future",
-                                        "asyncio.Task",
-                                    }:
-                                        state.pending[t.id] = (value, "orphan_task")
+                                if isinstance(value, ast.Call) and rhs[0] in TASK_FACTORIES:
+                                    state.pending[t.id] = (value, "orphan_task")
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"
@@ -461,6 +469,19 @@ def enrich_patterns(
                                     "Use monkeypatch.setenv/delenv or a scoped restore",
                                 )
                     continue
+                if (
+                    isinstance(st, ast.Expr)
+                    and isinstance(st.value, ast.Call)
+                    and call_type(st.value, state) in TASK_FACTORIES
+                ):
+                    add(
+                        st.value,
+                        "orphan_task",
+                        C.CONCURRENT_ACCESS,
+                        S.MEDIUM,
+                        "The scheduled task handle is discarded",
+                        "Keep a handle and await the task, or schedule it inside a TaskGroup",
+                    )
                 if isinstance(st, ast.Assert) and uncontrolled_draw(st.test, state):
                     add(
                         st,

@@ -10,6 +10,7 @@ from typing import Protocol
 
 from flakydetector.analyzer.ast_analyzer import ASTAnalyzer
 from flakydetector.analyzer.fixture_graph import resolve_fixtures
+from flakydetector.analyzer.fixture_parser import SHARED_SCOPES
 from flakydetector.analyzer.log_analyzer import LogAnalyzer
 from flakydetector.classifier.feature_extractor import FeatureExtractor
 from flakydetector.models.domain import (
@@ -121,7 +122,7 @@ class AnalyzeService:
                     p.model_dump_json() for p in selected if p.location.file_path == name
                 )
                 for f in selection.fixtures:
-                    if f.scope in {"module", "session", "class"} and f.returns_mutable_literal:
+                    if f.scope in SHARED_SCOPES and f.returns_mutable_literal:
                         selected.append(
                             ASTPattern(
                                 pattern_type="shared_fixture_state",

@@ -112,3 +112,16 @@ def argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
     if index < len(call.args):
         return call.args[index]
     return next((kw.value for kw in call.keywords if kw.arg == keyword), None)
+
+
+def opening_path(call: ast.Call, aliases: dict[str, str]) -> ast.Call | None:
+    """A syntactically resolved Path(...).open() receiver."""
+    if (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "open"
+        and isinstance(call.func.value, ast.Call)
+        and resolve(call.func.value.func, aliases)
+        in {"pathlib.Path", "pathlib.PosixPath", "pathlib.WindowsPath"}
+    ):
+        return call.func.value
+    return None

@@ -14,6 +14,7 @@ from flakydetector.analyzer.syntax import (
     character_column,
     dotted,
     imports,
+    opening_path,
     requested_fixtures,
     resolve,
     scope_nodes,
@@ -297,6 +298,12 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                 return {f"{resolve(target, self.current.aliases)}.{attr.value}"}
         return set()
 
+    def _opens_file(self, node: ast.Call) -> bool:
+        return (
+            resolve(node.func, self.current.aliases) in {"open", "builtins.open"}
+            or opening_path(node, self.current.aliases) is not None
+        )
+
     def _with(self, node: ast.With | ast.AsyncWith) -> None:
         old_mocks = self.current.mocks.copy()
         old_protected = self.protected_open.copy()
@@ -305,15 +312,14 @@ class FlakyPatternVisitor(ast.NodeVisitor):
             expr = item.context_expr
             if isinstance(expr, ast.Call):
                 name = resolve(expr.func, self.current.aliases)
-                if name in {"open", "builtins.open"}:
+                if self._opens_file(expr):
                     self.protected_open.add(id(expr))
                 elif name in {"contextlib.closing", "closing"}:
                     self.protected_open.update(
                         (
                             id(n)
                             for n in ast.walk(expr)
-                            if isinstance(n, ast.Call)
-                            and resolve(n.func, self.current.aliases) in {"open", "builtins.open"}
+                            if isinstance(n, ast.Call) and self._opens_file(n)
                         ),
                     )
             self.visit(item.context_expr)
@@ -534,7 +540,7 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                     0.9,
                     "Inject a clock or freeze time",
                 )
-            elif name in {"open", "builtins.open"} and id(node) not in self.protected_open:
+            elif self._opens_file(node) and id(node) not in self.protected_open:
                 self.add(
                     node,
                     "file_without_context",
