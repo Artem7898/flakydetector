@@ -72,6 +72,14 @@ def test_extracted_release_uses_manifest_without_git(tmp_path, released_files):
 
 
 def test_actual_release_has_complete_manifest(released_files):
+    assert {
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "assets/dashboard.png",
+        ".gitlab-ci.yml",
+        ".pre-commit-hooks.yaml",
+    } <= released_files.keys()
+    assert "assets/demo.mp4" not in released_files
     assert released_files["LICENSE"].startswith(b"MIT License")
     assert json.loads(released_files[GATE.MANIFEST])["files"] == {
         name: hashlib.sha256(data).hexdigest()

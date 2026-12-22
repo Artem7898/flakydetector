@@ -18,6 +18,8 @@ TOP = {
     "SECURITY.md",
     "action.yml",
     "README.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
     "README.RUS.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -86,8 +88,10 @@ def source_entries(root: Path) -> list[tuple[str, bytes]]:
         if len(relative.parts) == 1:
             if name not in TOP:
                 continue
-        elif relative.parts[0] not in TREES and not (
-            relative.parts[0] == "dashboard_frontend" and relative.parts[1] in FRONTEND
+        elif (
+            name != "assets/dashboard.png"
+            and relative.parts[0] not in TREES
+            and not (relative.parts[0] == "dashboard_frontend" and relative.parts[1] in FRONTEND)
         ):
             continue
         path = root / relative
