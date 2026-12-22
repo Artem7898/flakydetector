@@ -229,7 +229,21 @@ class AnalysisResponse(ValueModel):
     collected_tests: int | None = Field(default=None, ge=0)
     discovery_mode: Literal["static_default_pytest"] = "static_default_pytest"
     unique_risk_locations: int = Field(default=0, ge=0)
-    tests_with_risk: int = Field(default=0, ge=0)
+    tests_with_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Test candidates whose verdict is risk_detected, including attributed logs",
+    )
+    tests_with_static_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Affected candidates with a static pattern at or above the confidence cutoff",
+    )
+    tests_with_model_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Affected candidates with a positive classifier decision, possibly overlapping static findings",
+    )
     evidence_links: int = Field(default=0, ge=0)
     diagnostic_groups: int = Field(default=0, ge=0)
     results: tuple[TestAnalysisResult, ...]

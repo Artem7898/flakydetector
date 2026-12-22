@@ -86,6 +86,7 @@ class AnalyzeService:
         logs = LogAnalyzer().analyze_log(log_content)
         results: list[TestAnalysisResult] = []
         assigned_logs: set[int] = set()
+        static_count = model_count = affected_count = 0
         for name, source in targets.items():
             definitions: list[FixtureInfo] = []
             for ancestor in reversed(PurePosixPath(name).parents):
@@ -173,13 +174,18 @@ class AnalyzeService:
                     )
                     ml_risk, model_score = self.classifier.predict_single(features.features)
                     backend = "ml"
+                static_risk = any(p.confidence >= 0.5 for p in selected)
                 verdict = (
                     "inconclusive"
                     if ds
                     else "risk_detected"
-                    if any(p.confidence >= 0.5 for p in selected) or related_logs or ml_risk
+                    if static_risk or related_logs or ml_risk
                     else "no_known_risk"
                 )
+                if test.name != "<module>" and verdict == "risk_detected":
+                    affected_count += 1
+                    static_count += int(static_risk)
+                    model_count += int(ml_risk)
                 results.append(
                     TestAnalysisResult(
                         result_kind="module" if test.name == "<module>" else "test_candidate",
@@ -307,13 +313,9 @@ class AnalyzeService:
             context_files_selected=len(parsed) - len(targets),
             test_candidates=sum(len(source.tests) for source in targets.values()),
             unique_risk_locations=len(unique_risks),
-            tests_with_risk=sum(
-                (
-                    r.result_kind == "test_candidate"
-                    and (any((p.confidence >= 0.5 for p in r.patterns)) or bool(r.log_anomalies))
-                    for r in results
-                ),
-            ),
+            tests_with_risk=affected_count,
+            tests_with_static_risk=static_count,
+            tests_with_model_risk=model_count,
             evidence_links=evidence_links,
             diagnostic_groups=sum(r.result_kind != "test_candidate" for r in results),
             results=tuple(results),
