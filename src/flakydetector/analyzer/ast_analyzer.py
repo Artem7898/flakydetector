@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from flakydetector.analyzer.discovery import EXCLUDE as EXCLUDE
 from flakydetector.analyzer.discovery import selected
 from flakydetector.analyzer.fixture_parser import FixtureParser
+from flakydetector.analyzer.patches import apply_patch
 from flakydetector.analyzer.syntax import (
     Function,
     argument,
@@ -20,7 +21,6 @@ from flakydetector.analyzer.syntax import (
     requested_fixtures,
     resolve,
     scope_nodes,
-    string_args,
 )
 from flakydetector.models.domain import (
     AnalysisDiagnostic,
@@ -208,8 +208,8 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                 for alias in child.names
             },
         )
-        for dec in node.decorator_list:
-            scope.mocks.update(self._patch_targets(dec))
+        for dec in reversed(node.decorator_list):
+            apply_patch(dec, parent.aliases, scope.mocks)
         is_fixture = any(
             (
                 resolve(dec.func if isinstance(dec, ast.Call) else dec, parent.aliases)
@@ -271,21 +271,6 @@ class FlakyPatternVisitor(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._function(node)
 
-    def _patch_targets(self, node: ast.AST) -> set[str]:
-        if not isinstance(node, ast.Call):
-            return set()
-        name = resolve(node.func, self.current.aliases)
-        if name in {"patch", "unittest.mock.patch", "mock.patch", "mocker.patch"}:
-            return set(string_args(node)[:1])
-        if (
-            name in {"patch.object", "unittest.mock.patch.object", "mock.patch.object"}
-            and len(node.args) >= 2
-        ):
-            target, attr = node.args[:2]
-            if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
-                return {f"{resolve(target, self.current.aliases)}.{attr.value}"}
-        return set()
-
     def _opens_file(self, node: ast.Call) -> bool:
         return (
             resolve(node.func, self.current.aliases) in {"open", "builtins.open"}
@@ -296,7 +281,7 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         old_mocks = self.current.mocks.copy()
         old_protected = self.protected_open.copy()
         for item in node.items:
-            self.current.mocks.update(self._patch_targets(item.context_expr))
+            apply_patch(item.context_expr, self.current.aliases, self.current.mocks)
             expr = item.context_expr
             if isinstance(expr, ast.Call):
                 name = resolve(expr.func, self.current.aliases)
@@ -465,7 +450,7 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         name = resolve(node.func, self.current.aliases)
         raw_name = dotted(node.func)
         if (
-            raw_name in {"monkeypatch.setattr", "mocker.patch"}
+            raw_name in {"monkeypatch.setattr", "mocker.patch", "mocker.patch.object"}
             and raw_name.split(".")[0] in self.current.locals
         ):
             name = raw_name
@@ -558,10 +543,10 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                     )
             if raw_name in {"monkeypatch.undo", "mocker.stopall"}:
                 self.current.mocks.clear()
-            if name in {"monkeypatch.setattr", "mocker.patch"}:
-                if name == "mocker.patch":
-                    self.current.mocks.update(string_args(node)[:1])
-                elif (
+            if name in {"mocker.patch", "mocker.patch.object"}:
+                apply_patch(node, self.current.aliases, self.current.mocks)
+            if name == "monkeypatch.setattr":
+                if (
                     node.args
                     and isinstance(node.args[0], ast.Constant)
                     and isinstance(node.args[0].value, str)

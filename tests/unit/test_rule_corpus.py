@@ -18,8 +18,11 @@ def test_every_builtin_rule_has_paired_audit_controls():
     assert set(report["by_rule"]) == {r.id for r in RULES.values()}
     mismatches = [row["case_id"] for row in report["results"] if row["expected"] != row["detected"]]
     assert not mismatches
-    for score in report["by_rule"].values():
-        assert (score["tp"], score["fp"], score["fn"], score["tn"]) == (2, 0, 0, 2)
+    for rule_id, score in report["by_rule"].items():
+        positives = sum(case.expected_static_risk for case in cases if case.rule_id == rule_id)
+        negatives = sum(not case.expected_static_risk for case in cases if case.rule_id == rule_id)
+        assert min(positives, negatives) >= 2
+        assert (score["tp"], score["fp"], score["fn"], score["tn"]) == (positives, 0, 0, negatives)
         assert score["precision"] == score["recall"] == 1.0
 
 

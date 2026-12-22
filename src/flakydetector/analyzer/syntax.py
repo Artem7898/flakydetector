@@ -89,8 +89,9 @@ def requested_fixtures(node: Function, aliases: dict[str, str]) -> tuple[str, ..
             if (
                 target
                 in {"patch", "unittest.mock.patch", "patch.object", "unittest.mock.patch.object"}
-                and len(dec.args) == arity
-                and (not any(k.arg == "new" for k in dec.keywords))
+                and argument(dec, 0, "target") is not None
+                and (arity == 1 or argument(dec, 1, "attribute") is not None)
+                and argument(dec, arity, "new") is None
             ):
                 injected += 1
     names = names[injected:]

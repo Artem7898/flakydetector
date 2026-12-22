@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-RULESET_VERSION = "3.1.0"
+RULESET_VERSION = "3.2.0"
 FINGERPRINT_VERSION = "2"
 
 
@@ -19,14 +19,16 @@ class Rule:
 
 
 RULES: dict[str, Rule] = {
-    "network_call": Rule("FD-NET-001", "External network boundary"),
+    "network_call": Rule("FD-NET-001", "External network boundary", version="1.1.0"),
     "network_client_call": Rule(
         "FD-NET-002", "Client transport is not controlled by a supported boundary", version="1.1.0"
     ),
-    "time_sleep": Rule("FD-TIME-001", "Fixed time delay", version="1.1.0"),
-    "datetime_now": Rule("FD-TIME-002", "Wall-clock dependency"),
-    "wall_clock_polling": Rule("FD-TIME-003", "Polling uses a wall-clock deadline"),
-    "async_sleep": Rule("FD-ASYNC-001", "Time-based async waiting", version="1.1.0"),
+    "time_sleep": Rule("FD-TIME-001", "Fixed time delay", version="1.2.0"),
+    "datetime_now": Rule("FD-TIME-002", "Wall-clock dependency", version="1.1.0"),
+    "wall_clock_polling": Rule(
+        "FD-TIME-003", "Polling uses a wall-clock deadline", version="1.1.0"
+    ),
+    "async_sleep": Rule("FD-ASYNC-001", "Time-based async waiting", version="1.2.0"),
     "concurrent_tasks": Rule("FD-ASYNC-002", "Concurrent scheduling (advisory)"),
     "orphan_task": Rule("FD-ASYNC-003", "Task completion is not guaranteed", version="1.1.0"),
     "global_mutation": Rule("FD-STATE-001", "Module-level state mutation"),
@@ -69,5 +71,5 @@ RULES: dict[str, Rule] = {
         limitation="Maintainability signal, not a measurement of runtime reliability.",
     ),
     "background_worker": Rule("FD-CONCURRENCY-001", "Background worker without guaranteed join"),
-    "fixed_sleep_polling": Rule("FD-POLL-001", "Polling relies on fixed sleep", version="1.1.0"),
+    "fixed_sleep_polling": Rule("FD-POLL-001", "Polling relies on fixed sleep", version="1.2.0"),
 }
