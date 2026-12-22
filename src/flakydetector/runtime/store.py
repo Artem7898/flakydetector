@@ -12,7 +12,7 @@ from pathlib import Path
 
 from flakydetector.runtime.models import ExecutionEvent
 from flakydetector.security.privacy import redact
-from flakydetector.utils.database import connect_private_database
+from flakydetector.utils.database import connect_private_database, enable_wal
 
 MAX_EVENT_BYTES = 256 * 1024
 MAX_EVENT_PAGE_BYTES = 4_000_000
@@ -38,6 +38,7 @@ class EvidenceStore:
         self.retain_tracebacks = retain_tracebacks
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
+            enable_wal(db)
             db.execute(
                 "CREATE TABLE IF NOT EXISTS fd_evidence_schema (component TEXT PRIMARY KEY, version INTEGER NOT NULL)",
             )
@@ -63,7 +64,6 @@ class EvidenceStore:
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:
         db = connect_private_database(self.path)
-        db.execute("PRAGMA journal_mode=WAL")
         try:
             with db:
                 yield db
