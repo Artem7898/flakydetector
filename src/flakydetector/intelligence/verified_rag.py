@@ -95,6 +95,10 @@ def read_index(root: Path, scope: Scope) -> Collection:
 def rebuild(root: Path, scope: Scope, cards: list[Card], updates: list[Receipt]) -> Collection:
     old = read_index(root, scope)
     revoked = set(old.reopened)
+    # A plan can be run more than once. A different verified run of the same
+    # plan is not the evidence the curator accepted for this card.
+    originals = {card.identity: card.receipt.comparison for card in cards}
+    originals.update((card.identity, card.receipt.comparison) for card in old.cards)
     for receipt in updates:
         plan = receipt.comparison.plan
         if receipt.status != "reopened" or (plan.proposal.workspace, plan.proposal.repo) != (
@@ -102,6 +106,11 @@ def rebuild(root: Path, scope: Scope, cards: list[Card], updates: list[Receipt])
             scope.repo,
         ):
             raise ValueError("Expect scoped recurrence receipts")
+        original = originals.get(plan.identity)
+        if plan.identity not in revoked and (
+            original is None or set(original.trials) != set(receipt.comparison.trials)
+        ):
+            raise ValueError("Recurrence does not match the original verified receipt")
         revoked.add(plan.identity)
     if not cards and not updates:
         raise ValueError("No verified cards. Active index unchanged")

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import uuid4
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from flakydetector.analyzer.syntax import imports, resolve
 from flakydetector.intelligence.evaluation import Hash, Identity, Sha, read_rows
@@ -81,6 +81,19 @@ class Trial(ValueModel):
     outcome: Literal["passed", "failed", "error"]
     regression_passed: bool
     evidence_ids: tuple[Identity, ...] = Field(min_length=1)
+    # Older stored trials predate recording the suite's time interval.
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_interval(self) -> Self:
+        if (self.started_at is None) != (self.ended_at is None) or (
+            self.started_at is not None
+            and self.ended_at is not None
+            and self.started_at > self.ended_at
+        ):
+            raise ValueError("Require a complete, ordered trial interval")
+        return self
 
 
 class Comparison(ValueModel):
@@ -107,12 +120,30 @@ class Comparison(ValueModel):
                 != (self.plan.proposal.base if row.arm == "base" else self.plan.patched)
             ):
                 raise ValueError("Trial does not match the approved matrix")
+        if self.recurrence is not None:
+            self._validate_recurrence(self.recurrence)
         return self
 
-    @property
-    def status(self) -> Literal["insufficient_evidence", "rejected", "verified", "reopened"]:
-        if self.recurrence:
-            return "reopened"
+    def _validate_recurrence(self, later: Trial) -> None:
+        if self._matrix_status() != "verified":
+            raise ValueError("Recurrence requires a verified original matrix")
+        original = next(t for t in self.trials if t.seed == later.seed and t.arm == "patched")
+        if (
+            later.context != original.context
+            or later.tests != original.tests
+            or not later.regression_passed
+            or set(later.evidence_ids).intersection(e for t in self.trials for e in t.evidence_ids)
+        ):
+            raise ValueError("Recurrence requires independent evidence under the same conditions")
+        ends = [t.ended_at for t in self.trials if t.ended_at is not None]
+        if ends and (
+            len(ends) != len(self.trials)
+            or later.started_at is None
+            or later.started_at < max(ends)
+        ):
+            raise ValueError("Recurrence must follow the original matrix")
+
+    def _matrix_status(self) -> Literal["insufficient_evidence", "rejected", "verified"]:
         pairs = {(t.seed, t.arm): t for t in self.trials}
         if len(pairs) != 2 * len(self.plan.seeds):
             return "insufficient_evidence"
@@ -136,6 +167,12 @@ class Comparison(ValueModel):
             if failures / len(self.plan.seeds) >= self.plan.minimum_improvement
             else "rejected"
         )
+
+    @property
+    def status(self) -> Literal["insufficient_evidence", "rejected", "verified", "reopened"]:
+        if self.recurrence is not None:
+            return "reopened"
+        return self._matrix_status()
 
 
 class Receipt(ValueModel):
@@ -328,6 +365,8 @@ def summarize(
         outcome=t.outcome,
         regression_passed=all(a.outcome == "passed" for a in attempts if a.nodeid != p.nodeid),
         evidence_ids=t.event_ids,
+        started_at=min(a.started_at for a in attempts),
+        ended_at=max(a.ended_at for a in attempts),
     )
 
 
