@@ -9,8 +9,8 @@ versions, event references, facts, limitations and `detected`, `not_detected` or
 
 Events include workspace/repo, session/run/invocation/attempt/phase, full parameterized nodeid,
 worker, timestamp, sequence, outcome, failure kind, source-file hash and structured provenance.
-Three terminal phases are folded into a complete attempt; incomplete/expected outcomes remain
-distinct. Idempotent replay does not increase counts. Reuse of an ID with different bytes is a
+The recorder folds the setup, call and teardown phases into attempts. Missing setup or
+teardown yields an incomplete attempt. Expected outcomes remain distinct. Idempotent replay does not increase counts. Reuse of an ID with different bytes is a
 conflict. Collection errors and worker crashes must not be fabricated as ordinary assertion results.
 Collection order is not worker execution order. A `gw0` name is not a durable machine identity.
 
@@ -49,15 +49,70 @@ The required CI matrix covers Python 3.12/3.13 and pytest 9.0.3/9.1.0 with xdist
 and pytest-asyncio. Version records are uploaded. Missing required plugins cause failure,
 not an implicit green skip. Until this matrix actually runs, its YAML is not compatibility evidence.
 
+With local xdist, the controller initializes SQLite WAL and both schemas before worker
+startup. Only workers record test reports. A bounded retry handles SQLITE_BUSY during
+the first journal transition. Each event still has its own ID. A retention operation
+removes both the selected events and the corresponding idempotency keys.
+
 ## History, SLO and change signals
 
-Metrics state their population: first attempt, final attempt, invocation or run. Quarantined
-outcomes remain visible. Unknown denominators return null. Precision is independently reviewed
-TP/(TP+FP), not the number of fixes. Lifecycle events provide triage/fix medians with unresolved age.
-Daily counts use UTC. Fixed-window before/after changes are exploratory, not causal change points;
-a scalable streaming detector or calibrated fleet-level alerting service is not included.
+The report states which population each metric describes. A first-attempt failure rate
+counts eligible first attempts, while the final rate uses the last attempt of each
+invocation. Quarantined failures remain visible. A missing denominator produces null.
+Precision uses independently reviewed TP/(TP+FP). Lifecycle events provide triage and
+fix medians and unresolved age in both CLI and HTTP reports. Fixed-window changes are
+exploratory observations. They do not establish a cause.
 
-HTTP replay covers up to 10,000 events and 4 MB of stored JSON. When the history
-exceeds either limit, use paged exports and select bounded offline windows.
-Operator-configured reliability policies can gate expired quarantine, first-attempt failure
-rate, static policy/coverage and independently reviewed precision. Missing inputs result in exit 2.
+### Working with a long history
+
+A full replay accepts at most 10,000 events and 4,000,000 bytes of stored JSON. Use
+`report --run-id ID` or `export --run-id ID` to select a specific run. The `run`
+command selects its own new session before checking these limits. A single oversized
+run can still exceed the replay budget. Run filters select execution events only.
+Lifecycle and quarantine data remain scoped to the repository.
+
+```bash
+uv run --frozen flakydetector-evidence --db data/events.db --repo owner/project rollup --limit 30
+uv run --frozen flakydetector-evidence --db data/events.db --repo owner/project export --output data/events.jsonl
+uv run --frozen flakydetector-evidence --db data/copy.db --repo owner/project ingest data/events.jsonl
+```
+
+The daily rollup uses the UTC day of event completion. Pass a non-null `next_cursor`
+as `--cursor YYYY-MM-DD` to request older days. All eligible calls contribute, including
+retry attempts. The [API reference](api_reference.md) explains the denominator.
+
+The CLI exports metadata without tracebacks in pages. Offline `ingest` streams a regular
+JSONL file in one transaction, checking each line against 256 KiB and the selected
+workspace and repository. Any invalid row or conflict rolls the import back. Exact
+repeats count as duplicates. Use a separate destination for metadata stripped of
+tracebacks, since it may differ from the original local records. Schedule large imports
+away from concurrent recording because SQLite serializes writers. HTTP uploads retain
+the 2,000-event request limit.
+
+Back up the database before pruning. For example, appending `prune --retention-days 30`
+to `flakydetector-evidence --db data/events.db --workspace local --repo owner/project`
+removes execution events in that repository whose end time is strictly older than
+30 days. Legacy trails, other repositories, lifecycle data and quarantine audits remain.
+
+### Evaluating a policy
+
+A runtime-only policy may set `max_expired_quarantine`, `max_first_attempt_failure_rate`
+and `minimum_terminal_invocations`. Omit static thresholds when no static report is
+available. Reviewed precision requires independently reviewed findings.
+
+For a combined gate, create `policy.json` with the desired thresholds. For example,
+`{"static_fail_on":"high","new_only":false,"minimum_analysis_coverage":1.0}` checks all
+findings and requires complete file coverage. Pass a trusted matching CLI JSON report
+from the same workspace. Check repository and revision before pairing the artifacts.
+
+```bash
+uv run --frozen flakydetector . --format json --output data/static.json --fail-on none
+uv run --frozen flakydetector-evidence --db data/events.db --repo owner/project report \
+  --policy policy.json --analysis data/static.json
+```
+
+The static report must use schema 3.0.0 and fit within 32,000,000 bytes. With a report
+the threshold defaults to high. Set `static_fail_on` to `none` to disable the severity
+threshold. Missing input for a requested threshold or insufficient exposure yields
+exit 2 and an `unavailable` entry in the gate report. A decided violation returns 1.
+A passing decision returns 0.
