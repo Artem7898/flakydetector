@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {runtimeGet, runtimePost, dailyRollup} from './api.js';
 import {useLocale} from './locale.js';
+import {runtimeLabel} from './runtime-labels.js';
 import {eventFileError, parseEventBatch} from './uploads.js';
 import {
   validateRollup,
@@ -11,7 +12,8 @@ import {
 } from './product-contract.js';
 
 export default function Observed({workspace, token, staticAnalysis = null}) {
-  const {t, metric} = useLocale();
+  const {language, t, metric} = useLocale();
+  const label = (code) => runtimeLabel(language, code);
   const [receipt, setReceipt] = useState(null);
   const [rollup, setRollup] = useState(null);
   const [repo, setRepo] = useState('');
@@ -353,9 +355,10 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                 aria-pressed={selected === o}
                 onClick={() => setSelected(o)}
               >
-                <strong>{o.monitor}</strong>
+                <strong>{label(o.monitor)}</strong>
                 <span>
-                  {o.status} · {o.verdict}
+                  {label(o.status)}
+                  {o.status !== o.verdict && <> · {label(o.verdict)}</>}
                 </span>
                 <small>{o.nodeid}</small>
               </button>
@@ -364,9 +367,17 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
           {selected && (
             <article className="finding">
               <h3>
-                {selected.verdict} · {selected.confidence} {t('confidence')}
+                {label(selected.verdict)} · {label(selected.confidence)}
               </h3>
               <p>{selected.nodeid}</p>
+              <details>
+                <summary>{t('Original API codes')}</summary>
+                {['monitor', 'status', 'verdict', 'confidence'].map((key) => (
+                  <div key={key}>
+                    {key} <code>{selected[key]}</code>
+                  </div>
+                ))}
+              </details>
               <h4>{t('What was observed')}</h4>
               {selected.facts.map((fact, i) => (
                 <p key={i}>{fact}</p>
@@ -406,7 +417,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
               {timeline.map((a) => (
                 <article key={`${a.run_id}:${a.invocation_id}:${a.attempt}`} className="attempt">
                   <strong>
-                    {a.outcome} · {t('attempt')} {a.attempt}
+                    {label(a.outcome)} · {t('attempt')} {a.attempt}
                   </strong>
                   <span>
                     {a.started_at} · {metric(a.duration)} {t('seconds')}
@@ -415,7 +426,8 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                     {a.nodeid} · {t('worker')} {a.worker}
                   </small>
                   <p>
-                    {t('Context:')} {a.comparison_status} · {t(a.complete ? 'terminal attempt' : 'incomplete attempt')}
+                    {t('Context:')} {label(a.comparison_status)} ·{' '}
+                    {t(a.complete ? 'terminal attempt' : 'incomplete attempt')}
                   </p>
                   {a.comparability_reasons.map((r, i) => (
                     <p key={i}>{r}</p>
@@ -427,6 +439,8 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                         {
                           run_id: a.run_id,
                           invocation_id: a.invocation_id,
+                          outcome: a.outcome,
+                          comparison_status: a.comparison_status,
                           revision: a.provenance.revision,
                           dirty: a.provenance.dirty,
                           components: a.provenance.components,

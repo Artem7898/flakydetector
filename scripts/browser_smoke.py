@@ -63,6 +63,27 @@ def demo_events() -> bytes:
     return "\n".join(rows).encode()
 
 
+def check_runtime_language(page) -> None:
+    from playwright.sync_api import expect
+
+    selected = page.locator(".monitor-row.detected").first
+    selected.click()
+    page.get_by_role("combobox", name="Language").select_option("ru")
+    expect(selected).to_contain_text("Успех после повтора")
+    expect(selected).to_contain_text("Обнаружено")
+    card = page.locator(".observed-panel article.finding")
+    expect(card.locator("h3")).to_have_text("Наблюдалась нестабильность · Высокая уверенность")
+    expect(page.locator(".timeline .attempt strong").first).to_contain_text("Сбой")
+    expect(page.locator(".runtime-metrics dd").first).to_have_text("100,0%")
+    card.get_by_text("Исходные коды API", exact=True).click()
+    expect(card.locator("code")).to_have_text(
+        ["pass_on_retry", "detected", "observed_flaky_behavior", "high"]
+    )
+    page.get_by_role("combobox", name="Язык").select_option("en")
+    expect(selected).to_have_attribute("aria-pressed", "true")
+    expect(card.locator("h3")).to_have_text("Observed instability · High confidence")
+
+
 def quarantine_demo(page) -> str:
     """Exercise the actual form on two different test identities with isolated event IDs."""
     from playwright.sync_api import expect
@@ -88,7 +109,7 @@ def quarantine_demo(page) -> str:
         }
     )
     expect(page.get_by_role("textbox", name="Repository identity")).to_have_value(repo)
-    rows = page.locator(".monitor-row.detected").filter(has_text="pass_on_retry")
+    rows = page.locator(".monitor-row.detected").filter(has_text="Pass on retry")
     first = rows.filter(has_text="test_A")
     second = rows.filter(has_text="test_B")
     first.click()
@@ -342,6 +363,8 @@ def main() -> None:
                     )
                     expect(metrics.locator("dd").nth(2)).to_have_text("1")
                     checks.append("failed-refresh-and-idempotent-reimport")
+                    check_runtime_language(page)
+                    checks.append("localized-monitor-and-original-codes")
                     demo_repo = quarantine_demo(page)
                     checks.append("quarantine-target-and-draft-reset")
                     rollup_quarantine_demo(page, args.url, demo_repo)
