@@ -12,9 +12,11 @@ from flakydetector.governance.lifecycle import LifecycleEvent
 from flakydetector.governance.quarantine import QuarantineEntry
 from flakydetector.runtime.models import Attempt, ExecutionEvent
 from flakydetector.runtime.monitors import (
+    InvocationKey,
     MonitorEngine,
     attempts_from_events,
     comparable_groups,
+    invocation_key,
     wilson,
 )
 
@@ -28,13 +30,14 @@ def reliability_metrics(
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     attempts = attempts_from_events(events)
-    earliest: dict[str, Attempt] = {}
-    last: dict[str, Attempt] = {}
+    earliest: dict[InvocationKey, Attempt] = {}
+    last: dict[InvocationKey, Attempt] = {}
     for a in attempts:
-        if a.invocation_id not in earliest or a.attempt < earliest[a.invocation_id].attempt:
-            earliest[a.invocation_id] = a
-        if a.invocation_id not in last or a.attempt > last[a.invocation_id].attempt:
-            last[a.invocation_id] = a
+        key = invocation_key(a)
+        if key not in earliest or a.attempt < earliest[key].attempt:
+            earliest[key] = a
+        if key not in last or a.attempt > last[key].attempt:
+            last[key] = a
     # Retention and partial imports can leave an invocation starting at a retry.
     terminal = [
         a
@@ -57,8 +60,8 @@ def reliability_metrics(
         if any(len({a.run_id for a in group}) >= 2 for group in comparable_groups(rows))
     }
     retry_invocations = 0
-    for id_, a in earliest.items():
-        b = last[id_]
+    for key, a in earliest.items():
+        b = last[key]
         if a.outcome in {"failed", "error"} and b.outcome == "passed" and (a.attempt < b.attempt):
             from flakydetector.runtime.monitors import compatible
 

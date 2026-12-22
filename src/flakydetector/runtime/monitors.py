@@ -108,8 +108,16 @@ def comparison_details(
     return (status, tuple(reasons))
 
 
+type InvocationKey = tuple[str, str, str, str, str, str]
+
+
+def invocation_key(row: ExecutionEvent | Attempt) -> InvocationKey:
+    """Only phases and retries from the same run, test and worker share an invocation."""
+    return (row.workspace, row.repo, row.run_id, row.nodeid, row.worker, row.invocation_id)
+
+
 def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...]:
-    groups: dict[tuple[str, str, str, int], list[ExecutionEvent]] = defaultdict(list)
+    groups: dict[tuple[InvocationKey, int], list[ExecutionEvent]] = defaultdict(list)
     seen: dict[tuple[str, str], ExecutionEvent] = {}
     for e in events:
         identity = (e.workspace, e.event_id)
@@ -119,7 +127,7 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
             continue
         seen[identity] = e
         if e.phase != "session":
-            groups[e.workspace, e.repo, e.invocation_id, e.attempt].append(e)
+            groups[invocation_key(e), e.attempt].append(e)
     attempts: list[Attempt] = []
     for group in groups.values():
         group.sort(key=lambda e: (e.sequence, e.event_id))
@@ -127,14 +135,8 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
         phases = {e.phase: e for e in group}
         # Duplicate phases or changed context inside an attempt are not silently merged.
         uniform = all(
-            (
-                e.provenance == first.provenance
-                and e.nodeid == first.nodeid
-                and (e.run_id == first.run_id)
-                and (e.worker == first.worker)
-                and (e.source_file_hash == first.source_file_hash)
-                for e in group
-            ),
+            e.provenance == first.provenance and e.source_file_hash == first.source_file_hash
+            for e in group
         )
         reports = {p: (e.outcome, e.expected) for p, e in phases.items()}
         outcome = (
@@ -166,9 +168,7 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
                 comparability_reasons=comparison_details(first.provenance, first.provenance)[1],
             ),
         )
-    return tuple(
-        sorted(attempts, key=lambda a: (a.started_at, a.run_id, a.invocation_id, a.attempt))
-    )
+    return tuple(sorted(attempts, key=lambda a: (a.started_at, invocation_key(a), a.attempt)))
 
 
 def comparable_groups(attempts: Sequence[Attempt], *, axis: str = "none") -> list[list[Attempt]]:
@@ -299,19 +299,20 @@ class MonitorEngine:
             emit = _Emitter(nodeid, observations)
             retry: list[Attempt] = []
             for group in groups:
+                passes: dict[InvocationKey, list[Attempt]] = defaultdict(list)
+                for a in group:
+                    if a.outcome == "passed":
+                        passes[invocation_key(a)].append(a)
                 for a in group:
                     if a.outcome not in {"failed", "error"}:
                         continue
-                    next_ = [
+                    later = [
                         b
-                        for b in group
-                        if b.invocation_id == a.invocation_id
-                        and b.attempt > a.attempt
-                        and (b.outcome == "passed")
-                        and (b.started_at >= a.started_at)
+                        for b in passes.get(invocation_key(a), ())
+                        if b.attempt > a.attempt and b.started_at >= a.started_at
                     ]
-                    if next_:
-                        retry.extend([a, min(next_, key=lambda b: b.attempt)])
+                    if later:
+                        retry.extend([a, min(later, key=lambda b: b.attempt)])
             emit(
                 "pass_on_retry",
                 True if retry else False if groups else None,
