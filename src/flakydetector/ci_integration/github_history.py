@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from datetime import date
 
 import httpx
 from pydantic import AliasChoices, BaseModel, Field
@@ -88,15 +89,22 @@ def import_actions(
     branch: str,
     event: str = "push",
     limit: int = 50,
+    created: str = "",
 ) -> Coverage:
     """Retry by replaying listings and skipping immutable artifact checkpoints."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+\.ya?ml", workflow) or not branch or limit < 1:
         raise ValueError("Expected a workflow filename, branch and positive job budget")
     if event not in {"push", "workflow_dispatch"}:
         raise ValueError("Select a trusted push or workflow_dispatch source")
+    filters: dict[str, str] = {}
+    if created:
+        start, end = (date.fromisoformat(d) for d in created.split(".."))
+        if start > end:
+            raise ValueError("Use a chronological YYYY-MM-DD..YYYY-MM-DD window")
+        filters["created"] = f"{start.isoformat()}..{end.isoformat()}"
     workspace, repo = registry.scope
     base = f"https://api.github.com/repos/{validate_repo(repo)}/actions"
-    scope = f"{workflow}:{branch}:{event}"
+    scope = f"{workflow}:{branch}:{event}:{created}"
     token = registry.begin(scope)
     for run in _pages(
         client,
@@ -105,6 +113,7 @@ def import_actions(
         status="completed",
         event=event,
         branch=branch,
+        **filters,
     ):
         if run.event != event or run.head_branch != branch:
             raise ValueError("Unexpected workflow trigger or branch")

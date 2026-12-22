@@ -36,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     github.add_argument("--workflow", required=True)
     github.add_argument("--branch", required=True)
     github.add_argument("--event", choices=["push", "workflow_dispatch"], default="push")
+    github.add_argument("--created", default="", metavar="YYYY-MM-DD..YYYY-MM-DD")
     github.add_argument("--limit", type=int, default=50)
     github.add_argument("--token-env", default="GITHUB_TOKEN")
     sub.add_parser("status")
@@ -115,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                         workflow=args.workflow,
                         branch=args.branch,
                         event=args.event,
+                        created=args.created,
                         limit=args.limit,
                     )
             except httpx.HTTPError as exc:

@@ -288,3 +288,54 @@ def test_cli_export_status_and_provider_failures(tmp_path: Path, monkeypatch, ca
     monkeypatch.setattr(httpx.Client, "get", offline)
     assert history.main(github) == 2
     assert "Resume" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("case", ["mismatch", "empty", "duplicate", "moving"])
+def test_bad_inventory_stays_pending(case, tmp_path: Path):
+    registry = Registry(EvidenceStore(tmp_path / "ledger.db"), **SCOPE)
+    created = "2026-02-01..2026-02-02"
+
+    def handler(request: httpx.Request):
+        assert request.url.params["created"] == created
+        entry = {
+            "id": 1,
+            "workflow_id": 2,
+            "head_sha": SHA,
+            "event": "push",
+            "head_branch": "pr" if case == "mismatch" else "main",
+            "run_attempt": 1,
+            "conclusion": "skipped",
+        }
+        total = 3 if request.url.params["page"] == "2" and case == "moving" else 2
+        return httpx.Response(
+            200, json={"total_count": total, "workflow_runs": [] if case == "empty" else [entry]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        for kwargs in (
+            {"event": "pull_request"},
+            {"created": "2026-02-02..2026-01-01"},
+            {"limit": 0},
+            {"created": created},
+        ):
+            with pytest.raises(ValueError):
+                import_actions(registry, client, **OPTIONS, **kwargs)
+    assert registry.coverage().scan_pending and not registry.coverage().is_complete
+
+
+def test_attempt_two_alone_is_partial(tmp_path: Path):
+    registry = Registry(EvidenceStore(tmp_path / "ledger.db"), **SCOPE)
+    job = Job(
+        **SCOPE,
+        workflow="123",
+        workflow_run_id=12,
+        run_attempt=1,
+        job_id=51,
+        job_name="fd-history:py312:unit",
+        matrix="py312",
+        shard="unit",
+        revision=SHA,
+    )
+    registry.expect(job)
+    receive(registry, job, 1, archive(rows=events(attempt=2)))
+    assert registry.coverage().partial == 1 and not registry.coverage().is_complete
