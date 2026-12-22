@@ -154,7 +154,7 @@ def test_labels_require_comparable_runs_and_separate_always_failing(tmp_path):
                 None,
                 source_hash=fingerprint,
                 environment_hash=env,
-                provenance_version=3,
+                provenance_version=4,
             )
     records = list(export_records(storage.db_path, tmp_path, min_runs=2))
     lookup = {(r.repo, r.environment_hash): r for r in records}

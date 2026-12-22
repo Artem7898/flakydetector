@@ -26,7 +26,7 @@ def export_reviewed(root, attempts=5, minimum=5):
             None,
             source_hash=tree,
             environment_hash="b" * 64,
-            provenance_version=3,
+            provenance_version=4,
         )
     output = root / "snapshot.jsonl"
     write_dataset(export_records(store.db_path, root, min_runs=minimum), output)

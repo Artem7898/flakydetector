@@ -270,3 +270,30 @@ def test_ordinary(): pass
     }
     assert xpasses == {strict: "strict_xpass", ordinary: "unknown"}
     assert main([*run, "--continue-on-collection-errors", known, "test_uncollectable.py"]) == 2
+
+
+def test_image_experiment_keeps_one_comparable_axis_and_separate_training_groups(tmp_path):
+    from flakydetector.dataset.records import export_records
+    from flakydetector.runtime.monitors import compatible
+
+    init_repo(tmp_path, "def test_image(): pass\n")
+    for image in ("control", "different"):
+        assert (
+            execute(
+                tmp_path,
+                "--flaky-trail-image",
+                image,
+                "--flaky-trail-experiment",
+                "a",
+                "--flaky-trail-treatment-axis",
+                "image",
+                "--flaky-trail-treatment",
+                image,
+            ).returncode
+            == 0
+        )
+    first, second = (a.provenance for a in attempts_from_events(recorded(tmp_path)))
+    assert compatible(first, second) == "incompatible"
+    assert compatible(first, second, axis="image") == "compatible"
+    rows = list(export_records(tmp_path / "evidence.db", tmp_path, min_runs=2))
+    assert len(rows) == 2 and all(row.label is None for row in rows)

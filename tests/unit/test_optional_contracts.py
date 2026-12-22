@@ -23,7 +23,7 @@ from flakydetector.rag import RagIndex, RagUnavailable
 
 def record(**overrides):
     return DatasetRecord(
-        provenance_version=3,
+        provenance_version=4,
         repo="example/repo",
         nodeid="test_a.py::test_a",
         source_hash="source",

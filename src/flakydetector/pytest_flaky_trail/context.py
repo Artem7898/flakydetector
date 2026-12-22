@@ -34,14 +34,17 @@ KNOWN_INI = {
     "asyncio_default_fixture_loop_scope",
     "asyncio_default_test_loop_scope",
 }
-# Exclude ONLY recorder bookkeeping; all other CLI options are conservative split keys.
-RECORDER_OPTIONS = {
-    "flaky_trail_workspace",
+# Keep controlled inputs separate from generic config so monitors can compare
+# one experimental axis while the training export always uses the full key.
+CONTROLLED_OPTIONS = {
     "flaky_trail_image",
     "flaky_trail_seed_id",
     "flaky_trail_experiment",
     "flaky_trail_treatment_axis",
     "flaky_trail_treatment",
+}
+RECORDER_OPTIONS = {
+    "flaky_trail_workspace",
     "flaky_trail",
     "flaky_trail_db",
     "flaky_trail_repo",
@@ -110,11 +113,13 @@ def execution_snapshot(config: pytest.Config, order: list[str]) -> dict[str, Jso
         except ValueError:
             unavailable.append(f"ini:{name}")
     options: dict[str, JsonValue] = {}
+    controls: dict[str, JsonValue] = {}
     for name, value in sorted(cast(dict[str, object], vars(config.option)).items()):
         if name in RECORDER_OPTIONS:
             continue
         try:
-            options[name] = hash_value(value)
+            target = controls if name in CONTROLLED_OPTIONS else options
+            target[name] = hash_value(value)
         except ValueError:
             unavailable.append(f"option:{name}")
     return {
@@ -123,6 +128,7 @@ def execution_snapshot(config: pytest.Config, order: list[str]) -> dict[str, Jso
         "unavailable_keys": unavailable,
         "effective_ini_hashes": ini,
         "effective_option_hashes": options,
+        "controlled_option_hashes": controls,
         "environment_hashes": {key: hash_value(os.environ.get(key)) for key in ENV_KEYS},
         "interpreter_warning_options_hash": hash_value(sys.warnoptions),
         "loaded_plugin_versions_hash": hash_value(

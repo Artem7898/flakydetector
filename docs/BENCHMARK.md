@@ -28,7 +28,10 @@ causes a failure. No independent benchmark results accompany this protocol. The
 
 ## Export and reload
 
-Run extraction on a trusted checkout with the matching legacy v3 ledger.
+Run extraction on a trusted checkout with the matching SQLite ledger (schema 3).
+The recorder hashes the declared seed ID, runner image, experiment ID, treatment axis
+and treatment value into the comparison key. Supply meaningful IDs for these inputs.
+The recorder cannot infer an undeclared change to a random seed or an external service.
 
 ```bash
 uv run --frozen python scripts/extract_dataset.py --db data/trails.db \
@@ -42,9 +45,12 @@ outcome counts and export threshold. Changing review fields leaves it intact. Th
 detects accidental mismatches and supplies no proof of origin. Store exports privately,
 as they include code and may contain local tracebacks.
 
-Benchmark preparation requires provenance version 3 and verifies each snapshot again.
-For older JSONL missing the digest, export from the original ledger and matching tree,
-then review the new rows. Each row must satisfy both its exported `min_runs` and the
+Benchmark preparation requires **provenance version 4** and verifies each snapshot again.
+Older trails remain readable. Their comparison keys omitted experimental controls,
+so export marks them inconclusive. Old JSONL rows are ineligible even after review.
+Record fresh attempts, export with the matching source tree and review each new group.
+For current observations missing the digest, export again from the original ledger.
+Each row must satisfy both its exported `min_runs` and the
 training command's `--min-runs`. Each threshold defaults to 5 and must be at least 2.
 The report records the training threshold and the set of export thresholds.
 `constant_train_features` lists columns without variation on the training split.

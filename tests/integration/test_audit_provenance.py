@@ -44,7 +44,7 @@ def test_f03_different_warning_policies_never_form_observed_flaky(tmp_path, mode
         )
     records = list(export_records(tmp_path / "trails.db", tmp_path, min_runs=2))
     assert {record.observation for record in records} == {"observed_pass", "observed_fail"}
-    assert all(record.label == 0 and record.provenance_version == 3 for record in records)
+    assert all(record.label == 0 and record.provenance_version == 4 for record in records)
 
 
 def test_f03_migrated_old_hashes_remain_inconclusive(tmp_path):
@@ -153,3 +153,56 @@ def test_retry():
     assert all("retained-failure" in row[2] for row in rows[:2])
     (record,) = export_records(tmp_path / "trails.db", tmp_path, min_runs=2)
     assert record.observation == "observed_flaky" and record.sample_tracebacks
+
+
+def test_seeded_attempts_never_pool_into_a_reviewable_flaky_label(tmp_path):
+    from flakydetector.dataset.benchmark import prepare_samples
+
+    (tmp_path / "test_case.py").write_text("""import random
+def test_case(pytestconfig):
+    seed = int(pytestconfig.getoption("flaky_trail_seed_id"))
+    assert random.Random(seed).random() > 0.5
+""")
+    for seed in (1, 2, 1, 2, 1):
+        result = run_pytest(tmp_path, "--flaky-trail-seed-id", str(seed))
+        assert result.returncode == int(seed == 1)
+    rows = list(export_records(tmp_path / "trails.db", tmp_path))
+    assert {(r.passed, r.failed) for r in rows} == {(2, 0), (0, 3)}
+    assert len({r.environment_hash for r in rows}) == 2
+    for row in rows:
+        assert row.observation == "inconclusive" and row.label is None
+        with pytest.raises(ValueError, match="reviewed label"):
+            prepare_samples([row.model_copy(update={"reviewed": True, "review_notes": "checked"})])
+
+
+def test_old_v3_records_cannot_be_promoted_by_review_alone(tmp_path):
+    from flakydetector.dataset.benchmark import prepare_samples
+
+    (tmp_path / "test_case.py").write_text("def test_case(): pass\n")
+    ledger = TrailStorage(tmp_path / "trails.db")
+    for outcome in ("passed", "failed", "passed", "failed", "passed"):
+        ledger.save_trail(
+            ledger.start_run(repo_name="legacy"),
+            "test_case.py::test_case",
+            outcome,
+            0,
+            None,
+            source_hash=source_fingerprint(tmp_path),
+            environment_hash="legacy-env",
+            provenance_version=3,
+        )
+    (row,) = export_records(ledger.db_path, tmp_path)
+    assert row.provenance_version == 3
+    assert row.observation == "inconclusive" and row.label is None
+    # Simulate a previously reviewed JSONL export with a matching snapshot.
+    old = row.model_copy(
+        update={
+            "observation": "observed_flaky",
+            "label": 1,
+            "reviewed": True,
+            "review_notes": "old review",
+        }
+    )
+    assert old.snapshot_sha256 == old.snapshot_fingerprint()
+    with pytest.raises(ValueError, match="provenance"):
+        prepare_samples([old])

@@ -24,7 +24,11 @@ from flakydetector.reporting.findings import digest
 from flakydetector.runtime.models import ExecutionEvent, Outcome, Provenance
 from flakydetector.runtime.store import EvidenceStore
 from flakydetector.security.privacy import redact
-from flakydetector.utils.provenance import environment_fingerprint, source_fingerprint
+from flakydetector.utils.provenance import (
+    PROVENANCE_VERSION,
+    environment_fingerprint,
+    source_fingerprint,
+)
 
 SESSION_KEY: pytest.StashKey[str] = pytest.StashKey()
 
@@ -76,7 +80,9 @@ class Recorder:
         self.environment_hash = hashlib.sha256(
             (self.environment_hash + "\x00" + serialized).encode()
         ).hexdigest()
-        self.provenance_version = 3 if snapshot["comparable_under_recorded_context"] else 0
+        self.provenance_version = (
+            PROVENANCE_VERSION if snapshot["comparable_under_recorded_context"] else 0
+        )
         self.storage.save_execution_context(
             self.run_id,
             self.worker_id,
@@ -136,7 +142,7 @@ class Recorder:
                 {
                     k: v
                     for k, v in snapshot.items()
-                    if k not in {"collection_order", "collection_count"}
+                    if k not in {"collection_order", "collection_count", "controlled_option_hashes"}
                 },
             ),
             "collection": digest(snapshot["collection_order"]),

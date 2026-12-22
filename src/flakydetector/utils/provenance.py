@@ -12,7 +12,8 @@ from pathlib import Path
 
 from flakydetector.analyzer.discovery import EXCLUDE
 
-PROVENANCE_VERSION = 3
+# Version of the comparison key. Independent of the SQLite schema and source digest.
+PROVENANCE_VERSION = 4
 
 
 def source_fingerprint(root: Path) -> str:
