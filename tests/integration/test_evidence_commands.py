@@ -98,3 +98,33 @@ def test_run_gate_filters_before_replay_limits(tmp_path, monkeypatch, capsys):
     output = tmp_path / "old.jsonl"
     assert command(ledger.path, "export", "--output", str(output), "--run-id", "r1") == 0
     assert [json.loads(line)["run_id"] for line in output.read_text().splitlines()] == ["r1"] * 3
+
+
+def test_large_export_import_is_atomic_and_repeatable(tmp_path, capsys):
+    source = EvidenceStore(tmp_path / "source.db")
+    for i in range(2):
+        batch = [event for j in range(334) for event in events(run=f"{i}-{j}")]
+        source.ingest(batch, workspace="local")
+    output = tmp_path / "all.jsonl"
+    assert command(source.path, "export", "--output", str(output)) == 0
+    destination = EvidenceStore(tmp_path / "destination.db")
+    for added, duplicates in [(2004, 0), (0, 2004)]:
+        assert command(destination.path, "ingest", str(output)) == 0
+        assert json.loads(capsys.readouterr().out) == {"added": added, "duplicates": duplicates}
+
+    empty = EvidenceStore(tmp_path / "empty.db")
+    with output.open("a") as stream:
+        conflict = events(run="0-0")[0].model_copy(update={"duration": 42.0})
+        stream.write(conflict.model_dump_json() + "\n")
+    assert command(empty.path, "ingest", str(output)) == 2
+    assert empty.page(workspace="local", repo="a/b") == ([], None)
+
+
+def test_offline_import_rejects_wrong_repository_and_oversized_lines(tmp_path):
+    source = tmp_path / "one.jsonl"
+    db = tmp_path / "test.db"
+    row = events()[0]
+    source.write_text(row.model_copy(update={"repo": "other"}).model_dump_json())
+    assert command(db, "ingest", str(source)) == 2
+    source.write_text(row.model_dump_json() + " " * (256 * 1024))
+    assert command(db, "ingest", str(source)) == 2

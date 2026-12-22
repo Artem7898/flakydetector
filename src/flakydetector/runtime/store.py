@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +76,28 @@ class EvidenceStore:
     def ingest(self, events: Sequence[ExecutionEvent], *, workspace: str) -> tuple[int, int]:
         if len(events) > 2000:
             raise ValueError("Maximum 2000 events per upload")
+        return self._append(events, workspace=workspace)
+
+    def import_jsonl(self, path: Path, *, workspace: str, repo: str) -> tuple[int, int]:
+        """Stream an offline export in one transaction, with bounded line reads."""
+
+        def read_events() -> Iterator[ExecutionEvent]:
+            with path.open("rb") as stream:
+                while line := stream.readline(MAX_EVENT_BYTES + 3):
+                    if len(line.rstrip(b"\r\n")) > MAX_EVENT_BYTES:
+                        raise EventSizeLimit("JSONL line exceeds 256 KiB")
+                    if not line.strip():
+                        continue
+                    event = ExecutionEvent.model_validate_json(line)
+                    if event.repo != repo:
+                        raise ValueError("Event repository does not match requested repository")
+                    yield event
+
+        if not path.is_file():
+            raise ValueError("An offline export must be a regular file")
+        return self._append(read_events(), workspace=workspace)
+
+    def _append(self, events: Iterable[ExecutionEvent], *, workspace: str) -> tuple[int, int]:
         added = duplicates = 0
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")

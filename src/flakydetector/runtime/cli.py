@@ -14,7 +14,6 @@ from uuid import uuid4
 
 from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore, applies
 from flakydetector.intelligence.metrics import change_points, reliability_metrics
-from flakydetector.runtime.models import ExecutionEvent
 from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 from flakydetector.runtime.store import EvidenceStore
 
@@ -75,14 +74,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result))
             return 0
         if args.command == "ingest":
-            if args.file.stat().st_size > 20000000:
-                raise ValueError("Upload too large")
-            events = [
-                ExecutionEvent.model_validate_json(line)
-                for line in args.file.read_text().splitlines()
-                if line.strip()
-            ]
-            added, duplicates = db.ingest(events, workspace=args.workspace)
+            added, duplicates = db.import_jsonl(args.file, workspace=args.workspace, repo=args.repo)
             print(json.dumps({"added": added, "duplicates": duplicates}))
             return 0
         if args.command == "prune":
