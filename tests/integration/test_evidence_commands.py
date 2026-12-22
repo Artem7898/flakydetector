@@ -39,3 +39,38 @@ def test_retention_preserves_the_exact_cutoff_and_other_workspaces(tmp_path):
     assert store.prune(workspace="local", repo="a/b", older_than=cutoff, now=cutoff) == 1
     assert store.page(workspace="local", repo="a/b") == (rows[1:], None)
     assert store.page(workspace="other", repo="a/b") == (other, None)
+
+
+def test_static_policy_requires_analysis_but_runtime_only_does_not(tmp_path, capsys):
+    db = tmp_path / "ledger.db"
+    policy = tmp_path / "p.json"
+    args = ["report", "--policy", str(policy)]
+    policy.write_text('{"max_expired_quarantine": 0}')
+    assert command(db, *args) == 0
+    assert json.loads(capsys.readouterr().out)["quality_gate"]["status"] == "passed"
+    policy.write_text('{"static_fail_on":"low","new_only":false}')
+    assert command(db, *args) == 2
+    gate = json.loads(capsys.readouterr().out)["quality_gate"]
+    assert gate["status"] == "inconclusive"
+    assert gate["unavailable"] == ["static_risk_policy"]
+
+
+def test_report_consumes_the_real_static_cli_output(tmp_path, capsys):
+    from flakydetector.cli import main as analyze
+
+    db = tmp_path / "ledger.db"
+    policy = tmp_path / "p.json"
+    policy.write_text('{"static_fail_on":"low","new_only":false}')
+    source = tmp_path / "test_a.py"
+    source.write_text("import time\ndef test_a(): time.sleep(1)\n")
+    report = tmp_path / "static.json"
+    assert (
+        analyze([str(source), "--format", "json", "--output", str(report), "--fail-on", "none"])
+        == 0
+    )
+    args = ["report", "--policy", str(policy), "--analysis", str(report)]
+    assert command(db, *args) == 1
+    gate = json.loads(capsys.readouterr().out)["quality_gate"]
+    assert gate["violations"] == ["static_risk_policy"]
+    report.write_text(json.dumps({**json.loads(report.read_text()), "workspace": "different"}))
+    assert command(db, *args) == 2

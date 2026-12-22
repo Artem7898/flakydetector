@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     report = sub.add_parser("report")
     report.add_argument("--output", type=Path)
     report.add_argument("--policy", type=Path)
+    report.add_argument(
+        "--analysis", type=Path, help="Trusted flakydetector --format json report for --policy"
+    )
     export = sub.add_parser("export")
     export.add_argument("--output", type=Path, required=True)
     prune = sub.add_parser("prune")
@@ -51,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     upload.add_argument("--allow-remote", action="store_true")
     upload.add_argument("--batch-size", type=int, default=500)
     args = parser.parse_args(argv)
+    if args.command == "report" and args.analysis and not args.policy:
+        parser.error("--analysis requires --policy")
     try:
         db = EvidenceStore(args.db.resolve())
         if args.command == "upload":
@@ -172,9 +177,23 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.policy.stat().st_size > 100000:
                 raise ValueError("Policy too large")
+            analysis = None
+            if args.analysis is not None:
+                from flakydetector.models.domain import AnalysisResponse
+
+                if args.analysis.stat().st_size > 32_000_000:
+                    raise ValueError("Analysis report too large")
+                analysis = AnalysisResponse.model_validate_json(args.analysis.read_bytes())
+                if (
+                    analysis.workspace != args.workspace
+                    or analysis.schema_version != "3.0.0"
+                    or not {"schema_version", "findings"}.issubset(analysis.model_fields_set)
+                ):
+                    raise ValueError("Incompatible analysis report")
             gate = evaluate_gates(
                 ReliabilityPolicy.model_validate_json(args.policy.read_text()),
                 result["metrics"],
+                analysis,
             )
             result["quality_gate"] = gate
             exit_code = cast(int, gate["exit_code"])

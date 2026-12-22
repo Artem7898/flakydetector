@@ -14,7 +14,7 @@ from flakydetector.reporting.baseline import policy_exit
 
 class ReliabilityPolicy(ValueModel):
     schema_version: Literal["1"] = "1"
-    static_fail_on: Literal["none", "low", "medium", "high", "critical"] = "high"
+    static_fail_on: Literal["none", "low", "medium", "high", "critical"] | None = None
     new_only: bool = True
     max_expired_quarantine: int = Field(default=0, ge=0)
     max_first_attempt_failure_rate: float | None = Field(default=None, ge=0, le=1)
@@ -49,8 +49,13 @@ def evaluate_gates(
             else None
         )
 
+    # An omitted threshold is runtime-only unless an analysis is supplied. Keep
+    # the historical high threshold for callers that pass a static report.
+    effective_policy = policy.model_dump(mode="json")
     if analysis is not None:
-        result = policy_exit(analysis, fail_on=policy.static_fail_on, new_only=policy.new_only)
+        threshold = policy.static_fail_on or "high"
+        effective_policy["static_fail_on"] = threshold
+        result = policy_exit(analysis, fail_on=threshold, new_only=policy.new_only)
         if result == 1:
             failures.append("static_risk_policy")
         elif result == 2:
@@ -63,8 +68,11 @@ def evaluate_gates(
                 unknown.append("analysis_coverage")
             elif coverage < policy.minimum_analysis_coverage:
                 failures.append("analysis_coverage")
-    elif policy.minimum_analysis_coverage is not None:
-        unknown.append("analysis_coverage")
+    else:
+        if policy.static_fail_on not in (None, "none"):
+            unknown.append("static_risk_policy")
+        if policy.minimum_analysis_coverage is not None:
+            unknown.append("analysis_coverage")
     expired = number("expired_quarantine_count")
     if expired is None:
         unknown.append("expired_quarantine_count")
@@ -89,7 +97,7 @@ def evaluate_gates(
         "exit_code": 2 if unknown else 1 if failures else 0,
         "violations": failures,
         "unavailable": unknown,
-        "policy": policy.model_dump(mode="json"),
+        "policy": effective_policy,
         "limitations": [
             "Targets are explicitly configured by the operator, not inferred industry SLOs."
         ],
