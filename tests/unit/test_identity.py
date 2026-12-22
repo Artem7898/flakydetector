@@ -51,3 +51,54 @@ def test_index_once_per_file_preserves_occurrences(monkeypatch):
     assert len(seen) == 2
     assert len({f.finding_id for f in result.findings}) == 4
     assert [f.location.column_start for f in result.findings] == [10, 25, 10, 25]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ruleset_version", None),
+        ("ruleset_version", "0.9.0"),
+        ("fingerprint_version", None),
+        ("finding.fingerprint_version", None),
+        ("finding.rule_version", None),
+        ("finding.rule_version", "0.9.0"),
+        ("finding.rule_id", "FD-UNKNOWN-999"),
+    ],
+)
+def test_saved_baseline_requires_explicit_matching_versions_even_for_absent_findings(
+    tmp_path, field, value
+):
+    import json
+
+    from flakydetector.cli import main
+
+    source = tmp_path / "test_x.py"
+    source.write_text("import requests\ndef test_x(): requests.get(url)\n")
+    path = tmp_path / "baseline.json"
+    args = [str(source), "--fail-on", "none"]
+    assert (
+        main(
+            [
+                *args,
+                "--write-baseline",
+                str(path),
+                "--revision",
+                "abc1234",
+                "--accepted-by",
+                "reviewer",
+            ]
+        )
+        == 0
+    )
+    data = json.loads(path.read_text())
+    target = data["findings"][0] if field.startswith("finding.") else data
+    key = field.split(".")[-1]
+    if value is None:
+        del target[key]
+    else:
+        target[key] = value
+    source.write_text("def test_x(): pass\n")
+    check = [*args, "--new-only", "--baseline", str(path), "--baseline-revision", "abc1234"]
+    assert main(check) == 0
+    path.write_text(json.dumps(data))
+    assert main(check) == 2

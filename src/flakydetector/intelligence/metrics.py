@@ -12,9 +12,11 @@ from flakydetector.governance.lifecycle import LifecycleEvent
 from flakydetector.governance.quarantine import QuarantineEntry
 from flakydetector.runtime.models import Attempt, ExecutionEvent
 from flakydetector.runtime.monitors import (
+    InvocationKey,
     MonitorEngine,
     attempts_from_events,
     comparable_groups,
+    invocation_key,
     wilson,
 )
 
@@ -28,15 +30,16 @@ def reliability_metrics(
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     attempts = attempts_from_events(events)
-    first: dict[str, Attempt] = {}
-    last: dict[str, Attempt] = {}
+    last: dict[InvocationKey, Attempt] = {}
     for a in attempts:
-        if a.invocation_id not in first or a.attempt < first[a.invocation_id].attempt:
-            first[a.invocation_id] = a
-        if a.invocation_id not in last or a.attempt > last[a.invocation_id].attempt:
-            last[a.invocation_id] = a
+        key = invocation_key(a)
+        if key not in last or a.attempt > last[key].attempt:
+            last[key] = a
+    # Retention and partial imports can leave an invocation starting at a retry.
     terminal = [
-        a for a in first.values() if a.complete and a.outcome in {"passed", "failed", "error"}
+        a
+        for a in attempts
+        if a.attempt == 1 and a.complete and a.outcome in {"passed", "failed", "error"}
     ]
     final = [a for a in last.values() if a.complete and a.outcome in {"passed", "failed", "error"}]
     observations = MonitorEngine().evaluate(events)
@@ -53,13 +56,15 @@ def reliability_metrics(
         for node, rows in by_node.items()
         if any(len({a.run_id for a in group}) >= 2 for group in comparable_groups(rows))
     }
-    retry_invocations = 0
-    for id_, a in first.items():
-        b = last[id_]
-        if a.outcome in {"failed", "error"} and b.outcome == "passed" and (a.attempt < b.attempt):
-            from flakydetector.runtime.monitors import compatible
-
-            retry_invocations += compatible(a.provenance, b.provenance) == "compatible"
+    # Count the same pairs the monitor actually witnessed. Multiple failures
+    # before a pass still represent just one invocation, even across partial imports.
+    retry_evidence = {
+        event_id
+        for observation in observations
+        if observation.monitor == "pass_on_retry" and observation.status == "detected"
+        for event_id in observation.evidence_ids
+    }
+    retry_invocations = len({invocation_key(e) for e in events if e.event_id in retry_evidence})
     histories: dict[str, list[LifecycleEvent]] = defaultdict(list)
     for e in lifecycle:
         histories[e.finding_id].append(e)
@@ -105,12 +110,12 @@ def reliability_metrics(
         daily[day]["failures"] += a.outcome in {"failed", "error"}
     return {
         "schema_version": "1",
-        "population": "First terminal attempts per invocation; retries and expected outcomes are reported separately.",
+        "population": "First-attempt rates count only terminal outcomes of attempt 1. Final rates use the last recorded attempt.",
         "attempts": len(attempts),
         "runs": len({a.run_id for a in attempts}),
-        "invocations": len(first),
+        "invocations": len(last),
         "terminal_invocations": len(terminal),
-        "ignored_or_incomplete": len(first) - len(terminal),
+        "ignored_or_incomplete": len(last) - len(terminal),
         "first_attempt_failure_rate": sum(a.outcome in {"failed", "error"} for a in terminal)
         / len(terminal)
         if terminal

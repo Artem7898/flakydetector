@@ -74,6 +74,11 @@ def parameter_names(node: Function, aliases: dict[str, str]) -> set[str]:
     return names
 
 
+def mock_default(value: ast.expr | None, aliases: dict[str, str]) -> bool:
+    """An omitted new argument and an explicit DEFAULT both ask patch to make a mock."""
+    return value is None or resolve(value, aliases) in {"unittest.mock.DEFAULT", "mock.DEFAULT"}
+
+
 def requested_fixtures(node: Function, aliases: dict[str, str]) -> tuple[str, ...]:
     params = parameter_names(node, aliases)
     names = [
@@ -89,8 +94,9 @@ def requested_fixtures(node: Function, aliases: dict[str, str]) -> tuple[str, ..
             if (
                 target
                 in {"patch", "unittest.mock.patch", "patch.object", "unittest.mock.patch.object"}
-                and len(dec.args) == arity
-                and (not any(k.arg == "new" for k in dec.keywords))
+                and argument(dec, 0, "target") is not None
+                and (arity == 1 or argument(dec, 1, "attribute") is not None)
+                and mock_default(argument(dec, arity, "new"), aliases)
             ):
                 injected += 1
     names = names[injected:]

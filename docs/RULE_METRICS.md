@@ -18,8 +18,8 @@ python -m pytest -q tests/unit/test_rule_corpus.py
 Each JSONL record specifies its source, source hash, target rule and expected
 static label. The evaluator passes the source text to the analyzer without importing
 or executing that example. It checks whether the target ID appears at least once.
-Other IDs can coexist. The first two examples per rule are positive, the last two
-negative. The `test` split here is for regression checks only, with no independent
+Other IDs can coexist. Each group of four examples contains two positive and two
+negative controls. The `test` split here is for regression checks only, with no independent
 review or blind holdout. The six controls in `product_controls.jsonl` are separate.
 
 The report includes a matrix for every ID in `by_rule` and a total over cases.
@@ -32,39 +32,41 @@ is incomplete, the evaluator withholds both rates for its rule and for the aggre
 The original 92 examples for 23 rules reproduce the [audit](AUDIT.md) inputs.
 Ruleset 3.0.0 at `83d8216` had 35 true positives, 11 false positives,
 11 false negatives and 35 true negatives. Ruleset 3.1.0 matched all 92 of these
-labels, plus four new controls for FD-TIME-003. Across 96 complete analyses,
-48 labels were positive and 48 negative. Each rule has only two positive cases,
-so missing one changes its recall by 0.50.
+labels, plus four new controls for FD-TIME-003. Ruleset 3.2.0 adds eight
+controls for delegating mocks and four for direct HTTP client constructors.
+All 108 analyses completed, with 54 positive and 54 negative labels. Most rules have
+only two positive cases, so missing one changes their recall by 0.50. The historical
+columns describe the smaller corpora for those versions.
 
 The evaluator reports dataset hash
-`516bc246b5a8575463b4b909e480ba1db1bc23863acd8449cffa9dd7eed5b814`.
+`cfa02648dc0d9a44813ca55fa84b542758c1fad5798a68445db6996053c60b7b`.
 
-| Rule | 3.0.0 TP/FP/FN/TN | 3.1.0 TP/FP/FN/TN | 3.1.0 precision | 3.1.0 recall |
-|---|---|---|---:|---:|
-| FD-ASYNC-001 | 2/1/0/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ASYNC-002 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ASYNC-003 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-CACHE-001 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-CONCURRENCY-001 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-DB-001 | 1/1/1/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ENV-001 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ENV-002 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ENV-003 | 2/1/0/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-FIXTURE-001 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-FS-001 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-FS-002 | 1/0/1/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-MAINT-001 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-NET-001 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-NET-002 | 1/1/1/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ORDER-001 | 1/1/1/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-ORDER-002 | 1/1/1/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-POLL-001 | 2/2/0/0 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-PRECISION-001 | 2/1/0/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-RANDOM-001 | 1/1/1/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-STATE-001 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-TIME-001 | 2/1/0/1 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-TIME-002 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
-| FD-TIME-003 | new | 2/0/0/2 | 1.00 | 1.00 |
+| Rule | 3.0.0 TP/FP/FN/TN | 3.1.0 TP/FP/FN/TN | 3.2.0 TP/FP/FN/TN | 3.2.0 precision | 3.2.0 recall |
+|---|---|---|---|---:|---:|
+| FD-ASYNC-001 | 2/1/0/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ASYNC-002 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ASYNC-003 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-CACHE-001 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-CONCURRENCY-001 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-DB-001 | 1/1/1/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ENV-001 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ENV-002 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ENV-003 | 2/1/0/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-FIXTURE-001 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-FS-001 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-FS-002 | 1/0/1/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-MAINT-001 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-NET-001 | 2/0/0/2 | 2/0/0/2 | 4/0/0/4 | 1.00 | 1.00 |
+| FD-NET-002 | 1/1/1/1 | 2/0/0/2 | 4/0/0/4 | 1.00 | 1.00 |
+| FD-ORDER-001 | 1/1/1/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-ORDER-002 | 1/1/1/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-POLL-001 | 2/2/0/0 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-PRECISION-001 | 2/1/0/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-RANDOM-001 | 1/1/1/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-STATE-001 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-TIME-001 | 2/1/0/1 | 2/0/0/2 | 4/0/0/4 | 1.00 | 1.00 |
+| FD-TIME-002 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
+| FD-TIME-003 | new | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
 
 ## What the controls do and do not cover
 
@@ -73,7 +75,10 @@ The evaluator reports dataset hash
   wait. For an elapsed timeout, compute and compare deadlines using the same
   monotonic clock. A test of a real calendar boundary may intentionally need the
   wall clock. FD-TIME-002 can also fire on the same expression.
-- **Mocks and aliases.** Named HTTPX mock transports and simple aliases are covered.
+- **Mocks and aliases.** The [mock delegation controls](RULES.md)
+  cover forwarding via `wraps` and `side_effect`, explicit return values and
+  `DEFAULT`. HTTPX controls include named and inline clients, sync and async
+  requests, named mock transports and direct `MockTransport` constructors.
   Arbitrary factory return types such as `client = make_client()` remain unknown.
   The presence of a call in the source does not establish a real request.
 - **State.** Python and legacy NumPy seeds are tracked separately. The analyzer

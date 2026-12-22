@@ -9,12 +9,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from flakydetector.application import AnalyzeService
-from flakydetector.changed import changed_tests
+from flakydetector.changed import changed_selection
 from flakydetector.classifier.catboost_model import FlakyClassifier, ModelUnavailable
 from flakydetector.input import InputError, decode, directory_bundle, zip_bundle
 from flakydetector.models.domain import FlakySeverity
 from flakydetector.reporting.baseline import Baseline, compare, create_baseline, policy_exit
-from flakydetector.reporting.reports import render_report
+from flakydetector.reporting.reports import render_report, scope_summary
 from flakydetector.reporting.sarif import to_sarif
 from flakydetector.security.auth import SCOPES, Principal
 from flakydetector.security.projection import project_response
@@ -96,13 +96,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("Partial scans require a directory and cannot use baselines")
         scope = path.relative_to(project_root).as_posix()
         diagnostics = ()
+        scan_scope = None
         if path.is_dir():
             bundle = directory_bundle(path, settings)
             prefix = path.relative_to(project_root)
             sources = {(prefix / k).as_posix(): v for k, v in bundle.sources.items()}
             diagnostics = bundle.diagnostics
             if args.changed_only:
-                subset = changed_tests(
+                subset, scan_scope = changed_selection(
                     project_root, args.base_ref if args.base_ref is not None else "HEAD", sources
                 )
                 if subset is None:
@@ -150,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("Isolated analysis failed") from exc
         else:
             response = service.analyze(sources, diagnostics=diagnostics, use_ml=args.use_ml)
+        if scan_scope is not None:
+            response = response.model_copy(update={"scan_scope": scan_scope})
         absent = ()
         if args.baseline:
             if not args.baseline_revision:
@@ -188,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             output = projected.model_dump_json(indent=2)
         else:
             output = f"Status: {projected.status}; static candidates: {projected.test_candidates}; unique findings: {len(projected.findings)}\n"
+            output += scope_summary(projected) + "\n"
             output += "\n".join(
                 (
                     f"{f.location.file_path}:{f.location.line_start}: {f.rule_id} {f.severity} [{f.baseline_state}] {f.title}"
@@ -202,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             print(output)
         if args.summary:
             summary = f"## FlakyDetector\n\nAnalysis: **{projected.status}**. Static candidates: {projected.test_candidates}. Unique findings: {len(projected.findings)}.\n\n"
+            summary += scope_summary(projected) + "\n\n"
             for state in ("new", "worsened", "existing"):
                 summary += (
                     f"- {state}: {sum(f.baseline_state == state for f in projected.findings)}\n"

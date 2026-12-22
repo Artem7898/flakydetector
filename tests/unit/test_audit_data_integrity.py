@@ -98,7 +98,7 @@ def reviewed(repo, code, nodeid="test_case.py::test_case", label=0):
         nodeid=nodeid,
         source_hash=hashlib.sha256(code.encode()).hexdigest(),
         environment_hash="e",
-        provenance_version=3,
+        provenance_version=4,
         passed=4 if label else 5,
         failed=1 if label else 0,
         ignored=0,
@@ -148,7 +148,7 @@ def test_f04_equal_vectors_alone_are_not_clone_evidence():
 
 def test_f04_legacy_review_does_not_override_missing_provenance():
     record = reviewed("one", "def test_case(): pass\n").model_copy(update={"provenance_version": 0})
-    with pytest.raises(ValueError, match="v3 provenance"):
+    with pytest.raises(ValueError, match="v4 provenance"):
         prepare_samples([record])
 
 

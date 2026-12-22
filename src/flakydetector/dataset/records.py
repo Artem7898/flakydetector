@@ -14,7 +14,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from flakydetector.models.domain import ValueModel
-from flakydetector.utils.provenance import source_fingerprint
+from flakydetector.utils.provenance import PROVENANCE_VERSION, source_fingerprint
 
 DEFAULT_MIN_RUNS = 5
 
@@ -131,7 +131,7 @@ def export_records(
                 "observed_flaky", "observed_pass", "observed_fail", "inconclusive"
             ] = "inconclusive"
             label: Literal[0, 1] | None = None
-            if total >= min_runs and int(row["provenance_version"]) == 3:
+            if total >= min_runs and int(row["provenance_version"]) == PROVENANCE_VERSION:
                 observation = (
                     "observed_flaky"
                     if passed and failed

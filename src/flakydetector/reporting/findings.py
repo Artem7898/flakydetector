@@ -147,6 +147,7 @@ def build_findings(
             facts.append(f"Literal timeout: {timeout:g} seconds")
         findings.append(
             StaticFinding(
+                fingerprint_version=FINGERPRINT_VERSION,
                 finding_id=digest([base, occurrence]),
                 rule_id=rule.id,
                 rule_version=rule.version,

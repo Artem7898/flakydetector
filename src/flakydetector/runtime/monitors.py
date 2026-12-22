@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from datetime import datetime
+from heapq import heappop, heappush
 from math import sqrt
 from statistics import median
 from typing import Literal, Protocol, cast
@@ -108,8 +110,16 @@ def comparison_details(
     return (status, tuple(reasons))
 
 
+type InvocationKey = tuple[str, str, str, str, str, str]
+
+
+def invocation_key(row: ExecutionEvent | Attempt) -> InvocationKey:
+    """Only phases and retries from the same run, test and worker share an invocation."""
+    return (row.workspace, row.repo, row.run_id, row.nodeid, row.worker, row.invocation_id)
+
+
 def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...]:
-    groups: dict[tuple[str, str, str, int], list[ExecutionEvent]] = defaultdict(list)
+    groups: dict[tuple[InvocationKey, int], list[ExecutionEvent]] = defaultdict(list)
     seen: dict[tuple[str, str], ExecutionEvent] = {}
     for e in events:
         identity = (e.workspace, e.event_id)
@@ -119,7 +129,7 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
             continue
         seen[identity] = e
         if e.phase != "session":
-            groups[e.workspace, e.repo, e.invocation_id, e.attempt].append(e)
+            groups[invocation_key(e), e.attempt].append(e)
     attempts: list[Attempt] = []
     for group in groups.values():
         group.sort(key=lambda e: (e.sequence, e.event_id))
@@ -127,14 +137,8 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
         phases = {e.phase: e for e in group}
         # Duplicate phases or changed context inside an attempt are not silently merged.
         uniform = all(
-            (
-                e.provenance == first.provenance
-                and e.nodeid == first.nodeid
-                and (e.run_id == first.run_id)
-                and (e.worker == first.worker)
-                and (e.source_file_hash == first.source_file_hash)
-                for e in group
-            ),
+            e.provenance == first.provenance and e.source_file_hash == first.source_file_hash
+            for e in group
         )
         reports = {p: (e.outcome, e.expected) for p, e in phases.items()}
         outcome = (
@@ -166,9 +170,7 @@ def attempts_from_events(events: Sequence[ExecutionEvent]) -> tuple[Attempt, ...
                 comparability_reasons=comparison_details(first.provenance, first.provenance)[1],
             ),
         )
-    return tuple(
-        sorted(attempts, key=lambda a: (a.started_at, a.run_id, a.invocation_id, a.attempt))
-    )
+    return tuple(sorted(attempts, key=lambda a: (a.started_at, invocation_key(a), a.attempt)))
 
 
 def comparable_groups(attempts: Sequence[Attempt], *, axis: str = "none") -> list[list[Attempt]]:
@@ -187,6 +189,21 @@ def comparable_groups(attempts: Sequence[Attempt], *, axis: str = "none") -> lis
         else:
             groups.append([a])
     return groups
+
+
+def _retry_pairs(group: Sequence[Attempt]) -> Iterator[tuple[Attempt, Attempt]]:
+    """Pair complete comparable failures with the first eligible higher-numbered pass."""
+    # A higher attempt number alone does not establish chronological order.
+    # Process by number and retain failures ordered by start time per invocation.
+    # Each failure enters and leaves its heap at most once.
+    pending: dict[InvocationKey, list[tuple[datetime, int, Attempt]]] = defaultdict(list)
+    for attempt in sorted(group, key=lambda a: a.attempt):
+        failures = pending[invocation_key(attempt)]
+        if attempt.outcome in {"failed", "error"}:
+            heappush(failures, (attempt.started_at, attempt.attempt, attempt))
+        elif attempt.outcome == "passed":
+            while failures and failures[0][0] <= attempt.started_at:
+                yield heappop(failures)[2], attempt
 
 
 def wilson(failures: int, n: int) -> tuple[float, float]:
@@ -297,21 +314,9 @@ class MonitorEngine:
             rows = by_node[nodeid]
             groups = comparable_groups(rows)
             emit = _Emitter(nodeid, observations)
-            retry: list[Attempt] = []
-            for group in groups:
-                for a in group:
-                    if a.outcome not in {"failed", "error"}:
-                        continue
-                    next_ = [
-                        b
-                        for b in group
-                        if b.invocation_id == a.invocation_id
-                        and b.attempt > a.attempt
-                        and (b.outcome == "passed")
-                        and (b.started_at >= a.started_at)
-                    ]
-                    if next_:
-                        retry.extend([a, min(next_, key=lambda b: b.attempt)])
+            retry = [
+                attempt for group in groups for pair in _retry_pairs(group) for attempt in pair
+            ]
             emit(
                 "pass_on_retry",
                 True if retry else False if groups else None,
@@ -325,10 +330,15 @@ class MonitorEngine:
             )
             intermittent: list[Attempt] = []
             for group in groups:
-                passing = [a for a in group if a.outcome == "passed"]
-                failing = [a for a in group if a.outcome in {"failed", "error"}]
-                for a in passing:
-                    for b in failing:
+                # One representative per run avoids comparing every retry
+                # with every failure in a long, single-run history.
+                passing: dict[str, Attempt] = {}
+                failing: dict[str, Attempt] = {}
+                for a in group:
+                    outcomes = passing if a.outcome == "passed" else failing
+                    outcomes.setdefault(a.run_id, a)
+                for a in passing.values():
+                    for b in failing.values():
                         if a.run_id != b.run_id:
                             intermittent.extend([a, b])
                             break
@@ -346,11 +356,9 @@ class MonitorEngine:
             # Windows count first attempts of invocations, not all retries.
             window_groups: list[list[Attempt]] = []
             for group in groups:
-                first: dict[str, Attempt] = {}
-                for a in group:
-                    if a.invocation_id not in first or a.attempt < first[a.invocation_id].attempt:
-                        first[a.invocation_id] = a
-                ordered = sorted(first.values(), key=lambda a: a.started_at)[-self.window_size :]
+                ordered = sorted((a for a in group if a.attempt == 1), key=lambda a: a.started_at)[
+                    -self.window_size :
+                ]
                 if len(ordered) >= self.minimum:
                     window_groups.append(ordered)
             window = max(window_groups, key=lambda g: g[-1].started_at) if window_groups else []
@@ -361,7 +369,7 @@ class MonitorEngine:
                 "elevated_failure_rate",
                 window,
                 facts=(
-                    "Denominator: first terminal attempts per invocation; includes consistently failing tests.",
+                    "The window counts terminal outcomes of attempt 1, including consistently failing tests.",
                 ),
                 metrics={
                     "failures": failures if window else None,

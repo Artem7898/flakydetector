@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {runtimeGet, runtimePost, dailyRollup} from './api.js';
 import {useLocale} from './locale.js';
+import {runtimeLabel} from './runtime-labels.js';
 import {eventFileError, parseEventBatch} from './uploads.js';
 import {
   validateRollup,
@@ -11,7 +12,8 @@ import {
 } from './product-contract.js';
 
 export default function Observed({workspace, token, staticAnalysis = null}) {
-  const {t, metric} = useLocale();
+  const {language, t, metric} = useLocale();
+  const label = (code) => runtimeLabel(language, code);
   const [receipt, setReceipt] = useState(null);
   const [rollup, setRollup] = useState(null);
   const [repo, setRepo] = useState('');
@@ -20,17 +22,16 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
   const [selected, setSelected] = useState(null);
-  const [quarantine, setQuarantine] = useState([]);
-  const [owner, setOwner] = useState('');
-  const [issue, setIssue] = useState('');
-  const [reason, setReason] = useState('');
+  const [quarantine, setQuarantine] = useState(null);
+  const [quarantineUnavailable, setQuarantineUnavailable] = useState(false);
   const controller = useRef(null);
   const generation = useRef(0);
   function clearHistory() {
     setData(null);
     setStats(null);
     setSelected(null);
-    setQuarantine([]);
+    setQuarantine(null);
+    setQuarantineUnavailable(false);
     setRollup(null);
   }
   function reset() {
@@ -39,9 +40,6 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     clearHistory();
     setError(null);
     setPending(false);
-    setOwner('');
-    setIssue('');
-    setReason('');
   }
   useEffect(() => {
     reset();
@@ -67,20 +65,31 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     const op = begin();
     clearHistory();
     const args = [target, workspace, token, op.abort.signal];
+    // The replay limit applies to metrics and monitors, never to the separate quarantine list.
+    await Promise.all([loadReplay(op, args, cursor), loadQuarantine(op, args)]);
+    if (current(op)) setPending(false);
+  }
+  async function loadQuarantine(op, args) {
+    try {
+      const entries = await runtimeGet('/quarantine', ...args);
+      if (current(op)) setQuarantine(validateQuarantine(entries.data));
+    } catch {
+      if (current(op)) setQuarantineUnavailable(true);
+    }
+  }
+  async function loadReplay(op, args, cursor) {
+    const [target] = args;
     try {
       if (!cursor) {
         try {
-          const [response, entries, metrics] = await Promise.all([
+          const [response, metrics] = await Promise.all([
             runtimeGet('/monitors', ...args),
-            runtimeGet('/quarantine', ...args),
             runtimeGet(`/stats/${encodeURIComponent(target)}`, ...args),
           ]);
           if (!current(op)) return;
           const checked = validateMonitors(response.data);
-          const qs = validateQuarantine(entries.data);
           const ms = validateMetrics(metrics.data);
           setData(checked);
-          setQuarantine(qs);
           setStats(ms);
           return;
         } catch (failure) {
@@ -88,14 +97,12 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
         }
       }
       const response = await dailyRollup(...args, cursor);
-      if (current(op)) setRollup(validateRollup(response.data));
+      if (current(op)) setRollup({...validateRollup(response.data), cursor});
     } catch {
       if (current(op))
         setError(
           'Execution history is unavailable or invalid. Verify repo, workspace and events:read permission. No zero flake rate is inferred.',
         );
-    } finally {
-      if (current(op)) setPending(false);
     }
   }
   async function upload(files) {
@@ -138,15 +145,25 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     selected?.status === 'detected' &&
     selected.nodeid !== '<session>' &&
     chosenAttempt?.complete &&
+    chosenAttempt.nodeid === selected.nodeid &&
     selected.monitor !== 'static_risk_only';
-  async function quarantineSelected() {
+  async function quarantineSelected({owner, issue, reason}) {
     if (!eligible || !owner.trim() || !issue.trim() || reason.trim().length < 10) {
       setError('Select observed test evidence and provide owner, issue and a reason (10+ characters).');
       return;
     }
     if (
       !window.confirm(
-        t('Create a 7-day quarantine? Tests must continue running; evidence and outcomes are not changed.'),
+        [
+          t('Create a 7-day quarantine? Tests must continue running; evidence and outcomes are not changed.'),
+          repo,
+          chosenAttempt.nodeid,
+          chosenAttempt.provenance.source_hash,
+          chosenAttempt.provenance.revision,
+          owner,
+          issue,
+          reason,
+        ].join('\n'),
       )
     )
       return;
@@ -188,7 +205,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
         token,
         op.abort.signal,
       );
-      if (current(op)) await load();
+      if (current(op)) await load(repo, rollup?.cursor);
     } catch {
       if (current(op)) setError('Update rejected. Refresh version, permission and expiry. No evidence was changed.');
     } finally {
@@ -289,6 +306,41 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
       {!pending && !rollup && !data && (
         <p className="notice">{t('No execution history loaded. Runtime reliability is unavailable, not 100%.')}</p>
       )}
+      {quarantineUnavailable && (
+        <p className="notice warning" role="alert">
+          {t('Quarantine records could not be loaded. Retry loading history.')}
+        </p>
+      )}
+      {quarantine !== null && (
+        <section aria-label={t('Quarantine ownership')}>
+          <h3>{t('Quarantine ownership')}</h3>
+          {quarantine.length ? (
+            quarantine.map((q) => (
+              <article className="notice" key={q.id}>
+                <strong>{q.nodeid}</strong>
+                <p>
+                  {t('Owner')} {q.owner} · {t('expires')} {q.expires_at} ·{' '}
+                  {t(q.revoked_at ? 'REVOKED' : Date.parse(q.expires_at) <= Date.now() ? 'EXPIRED' : 'time-limited')} ·{' '}
+                  {t('version')} {q.version}
+                </p>
+                <p>
+                  {q.issue} · {q.reason}
+                </p>
+                <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'renew')}>
+                  {t('Review and renew…')}
+                </button>
+                {!q.revoked_at && (
+                  <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'revoke')}>
+                    {t('Revoke…')}
+                  </button>
+                )}
+              </article>
+            ))
+          ) : (
+            <p>{t('No recorded quarantine entries.')}</p>
+          )}
+        </section>
+      )}
       {data && (
         <>
           <p>
@@ -303,9 +355,10 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                 aria-pressed={selected === o}
                 onClick={() => setSelected(o)}
               >
-                <strong>{o.monitor}</strong>
+                <strong>{label(o.monitor)}</strong>
                 <span>
-                  {o.status} · {o.verdict}
+                  {label(o.status)}
+                  {o.status !== o.verdict && <> · {label(o.verdict)}</>}
                 </span>
                 <small>{o.nodeid}</small>
               </button>
@@ -314,9 +367,17 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
           {selected && (
             <article className="finding">
               <h3>
-                {selected.verdict} · {selected.confidence} {t('confidence')}
+                {label(selected.verdict)} · {label(selected.confidence)}
               </h3>
               <p>{selected.nodeid}</p>
+              <details>
+                <summary>{t('Original API codes')}</summary>
+                {['monitor', 'status', 'verdict', 'confidence'].map((key) => (
+                  <div key={key}>
+                    {key} <code>{selected[key]}</code>
+                  </div>
+                ))}
+              </details>
               <h4>{t('What was observed')}</h4>
               {selected.facts.map((fact, i) => (
                 <p key={i}>{fact}</p>
@@ -356,7 +417,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
               {timeline.map((a) => (
                 <article key={`${a.run_id}:${a.invocation_id}:${a.attempt}`} className="attempt">
                   <strong>
-                    {a.outcome} · {t('attempt')} {a.attempt}
+                    {label(a.outcome)} · {t('attempt')} {a.attempt}
                   </strong>
                   <span>
                     {a.started_at} · {metric(a.duration)} {t('seconds')}
@@ -365,7 +426,8 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                     {a.nodeid} · {t('worker')} {a.worker}
                   </small>
                   <p>
-                    {t('Context:')} {a.comparison_status} · {t(a.complete ? 'terminal attempt' : 'incomplete attempt')}
+                    {t('Context:')} {label(a.comparison_status)} ·{' '}
+                    {t(a.complete ? 'terminal attempt' : 'incomplete attempt')}
                   </p>
                   {a.comparability_reasons.map((r, i) => (
                     <p key={i}>{r}</p>
@@ -377,6 +439,8 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                         {
                           run_id: a.run_id,
                           invocation_id: a.invocation_id,
+                          outcome: a.outcome,
+                          comparison_status: a.comparison_status,
                           revision: a.provenance.revision,
                           dirty: a.provenance.dirty,
                           components: a.provenance.components,
@@ -395,48 +459,21 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
             <details>
               <summary>{t('Governed quarantine')}</summary>
               <p>{t('Exact node ID and source hash · 7-day TTL · explicit approval. Tests continue to run.')}</p>
-              <label>
-                {t('Owner')}
-                <input value={owner} onChange={(e) => setOwner(e.target.value)} />
-              </label>
-              <label>
-                {t('Issue')}
-                <input value={issue} onChange={(e) => setIssue(e.target.value)} />
-              </label>
-              <label>
-                {t('Reason')}
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-              </label>
-              <button className="secondary" disabled={pending} onClick={quarantineSelected}>
-                {t('Create quarantine…')}
-              </button>
+              <p className="hash">
+                {repo} · {chosenAttempt.nodeid} · {chosenAttempt.provenance.source_hash}
+              </p>
+              <QuarantineFields
+                key={JSON.stringify([
+                  workspace,
+                  repo,
+                  chosenAttempt.nodeid,
+                  chosenAttempt.provenance.source_hash,
+                  chosenAttempt.provenance.revision,
+                ])}
+                pending={pending}
+                onCreate={quarantineSelected}
+              />
             </details>
-          )}
-          <h3>{t('Quarantine ownership')}</h3>
-          {quarantine.length ? (
-            quarantine.map((q) => (
-              <article className="notice" key={q.id}>
-                <strong>{q.nodeid}</strong>
-                <p>
-                  {t('Owner')} {q.owner} · {t('expires')} {q.expires_at} ·{' '}
-                  {t(q.revoked_at ? 'REVOKED' : Date.parse(q.expires_at) <= Date.now() ? 'EXPIRED' : 'time-limited')} ·{' '}
-                  {t('version')} {q.version}
-                </p>
-                <p>
-                  {q.issue} · {q.reason}
-                </p>
-                <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'renew')}>
-                  {t('Review and renew…')}
-                </button>
-                {!q.revoked_at && (
-                  <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'revoke')}>
-                    {t('Revoke…')}
-                  </button>
-                )}
-              </article>
-            ))
-          ) : (
-            <p>{t('No recorded quarantine entries.')}</p>
           )}
           {metrics && (
             <section className="runtime-metrics">
@@ -531,5 +568,33 @@ function DailyTrend({days, calls = false}) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// A different target gets a fresh draft. Successful submissions reload the history,
+// unmounting these fields even if the same observation is selected again.
+function QuarantineFields({pending, onCreate}) {
+  const {t} = useLocale();
+  const [owner, setOwner] = useState('');
+  const [issue, setIssue] = useState('');
+  const [reason, setReason] = useState('');
+  return (
+    <>
+      <label>
+        {t('Owner')}
+        <input value={owner} onChange={(e) => setOwner(e.target.value)} />
+      </label>
+      <label>
+        {t('Issue')}
+        <input value={issue} onChange={(e) => setIssue(e.target.value)} />
+      </label>
+      <label>
+        {t('Reason')}
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button className="secondary" disabled={pending} onClick={() => onCreate({owner, issue, reason})}>
+        {t('Create quarantine…')}
+      </button>
+    </>
   );
 }

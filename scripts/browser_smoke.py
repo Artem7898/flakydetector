@@ -13,6 +13,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 
 def demo_events() -> bytes:
@@ -62,6 +63,132 @@ def demo_events() -> bytes:
     return "\n".join(rows).encode()
 
 
+def check_runtime_language(page) -> None:
+    from playwright.sync_api import expect
+
+    selected = page.locator(".monitor-row.detected").first
+    selected.click()
+    page.get_by_role("combobox", name="Language").select_option("ru")
+    expect(selected).to_contain_text("Успех после повтора")
+    expect(selected).to_contain_text("Обнаружено")
+    card = page.locator(".observed-panel article.finding")
+    expect(card.locator("h3")).to_have_text("Наблюдалась нестабильность · Высокая уверенность")
+    expect(page.locator(".timeline .attempt strong").first).to_contain_text("Сбой")
+    expect(page.locator(".runtime-metrics dd").first).to_have_text("100,0%")
+    card.get_by_text("Исходные коды API", exact=True).click()
+    expect(card.locator("code")).to_have_text(
+        ["pass_on_retry", "detected", "observed_flaky_behavior", "high"]
+    )
+    page.get_by_role("combobox", name="Язык").select_option("en")
+    expect(selected).to_have_attribute("aria-pressed", "true")
+    expect(card.locator("h3")).to_have_text("Observed instability · High confidence")
+
+
+def quarantine_demo(page) -> str:
+    """Exercise the actual form on two different test identities with isolated event IDs."""
+    from playwright.sync_api import expect
+
+    repo = f"demo/quarantine-{uuid4().hex[:12]}"
+    events = []
+    for label in ("A", "B"):
+        for raw in demo_events().splitlines():
+            row = json.loads(raw)
+            row.update(
+                repo=repo,
+                invocation_id=f"invocation-{label}",
+                event_id=f"{repo}:{label}:{row['sequence']}",
+                nodeid=f"test_demo.py::test_{label}",
+            )
+            row["provenance"]["source_hash"] = label.lower() * 64
+            events.append(json.dumps(row))
+    page.get_by_label("Import execution history (.jsonl)").set_input_files(
+        {
+            "name": "pair.jsonl",
+            "mimeType": "application/jsonl",
+            "buffer": "\n".join(events).encode(),
+        }
+    )
+    expect(page.get_by_role("textbox", name="Repository identity")).to_have_value(repo)
+    rows = page.locator(".monitor-row.detected").filter(has_text="Pass on retry")
+    first = rows.filter(has_text="test_A")
+    second = rows.filter(has_text="test_B")
+    first.click()
+    page.get_by_text("Governed quarantine", exact=True).click()
+    fields = [
+        page.get_by_role("textbox", name=name, exact=True) for name in ("Owner", "Issue", "Reason")
+    ]
+    for field, text in zip(fields, ["team-A", "issue-A", "Investigate test_A"], strict=True):
+        field.fill(text)
+    second.click()
+    summary = page.get_by_text("Governed quarantine", exact=True)
+    if not fields[0].is_visible():
+        summary.click()
+    for field in fields:
+        expect(field).to_have_value("")
+    for field, text in zip(fields, ["team-B", "issue-B", "Investigate test_B"], strict=True):
+        field.fill(text)
+    confirmations = []
+
+    def approve(dialog):
+        confirmations.append(dialog.message)
+        dialog.accept()
+
+    page.once("dialog", approve)
+    page.get_by_role("button", name="Create quarantine…").click()
+    if not confirmations or not all(
+        value in confirmations[0] for value in (repo, "test_demo.py::test_B", "b" * 64)
+    ):
+        raise AssertionError("Confirmation omitted the exact quarantine target")
+    entry = page.locator(".observed-panel article.notice")
+    expect(entry).to_contain_text("test_demo.py::test_B")
+    expect(entry).to_contain_text("issue-B")
+    second.click()
+    summary.click()
+    for field in fields:
+        expect(field).to_have_value("")
+    return repo
+
+
+def rollup_quarantine_demo(page, url: str, repo: str) -> None:
+    """Force the real replay limit, then manage the existing entry on the older page."""
+    from playwright.sync_api import expect
+
+    template = [json.loads(line) for line in demo_events().splitlines()]
+    token = os.environ.get("FLAKY_SMOKE_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    # Load the ledger without replaying every growing intermediate batch in the UI.
+    for start in range(0, 91, 15):
+        batch = []
+        for day in range(start, min(start + 15, 91)):
+            for run in range(20):
+                for event in template:
+                    row = dict(event, repo=repo, run_id=f"{day}.{run}")
+                    row["event_id"] = f"{repo}:{day}:{run}:{event['sequence']}"
+                    for field in ("started_at", "ended_at"):
+                        stamp = datetime.fromisoformat(event[field]) + timedelta(days=day)
+                        row[field] = stamp.isoformat()
+                    batch.append(row)
+        response = page.request.post(
+            url.rstrip("/") + "/api/v1/events", headers=headers, data={"events": batch}
+        )
+        if response.status != 200 or response.json()["added"] != len(batch):
+            raise AssertionError("Could not seed the isolated 91-day history")
+    page.get_by_role("button", name="Load history", exact=True).click()
+    days = page.locator(".daily-trend tbody tr")
+    entry = page.locator(".observed-panel article.notice")
+    expect(days).to_have_count(90)
+    expect(entry).to_contain_text("issue-B")
+    expect(entry.get_by_role("button", name="Review and renew…")).to_be_enabled()
+    page.get_by_role("button", name="Older days").click()
+    expect(days).to_have_count(1)
+    expect(entry).to_contain_text("test_demo.py::test_B")
+    page.once("dialog", lambda dialog: dialog.accept("Reviewed test_B"))
+    entry.get_by_role("button", name="Revoke…").click()
+    expect(entry).to_contain_text("REVOKED")
+    expect(entry.get_by_role("button", name="Revoke…")).to_have_count(0)
+    expect(days).to_have_count(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8001")
@@ -78,7 +205,7 @@ def main() -> None:
     parser.add_argument(
         "--runtime-demo",
         action="store_true",
-        help="Write six synthetic events into an isolated local test database and verify metrics.",
+        help="Write synthetic events and quarantine entries to an isolated local test database.",
     )
     args = parser.parse_args()
     if args.runtime_demo and args.runtime_repo:
@@ -220,7 +347,11 @@ def main() -> None:
                     page.context.set_offline(True)
                     try:
                         page.get_by_role("button", name="Load history").click()
-                        expect(page.locator(".observed-panel [role=alert]")).to_be_visible()
+                        expect(
+                            page.locator(".observed-panel [role=alert]").filter(
+                                has_text="Execution history is unavailable"
+                            )
+                        ).to_be_visible()
                         expect(metrics).to_have_count(0)
                     finally:
                         page.context.set_offline(False)
@@ -232,6 +363,12 @@ def main() -> None:
                     )
                     expect(metrics.locator("dd").nth(2)).to_have_text("1")
                     checks.append("failed-refresh-and-idempotent-reimport")
+                    check_runtime_language(page)
+                    checks.append("localized-monitor-and-original-codes")
+                    demo_repo = quarantine_demo(page)
+                    checks.append("quarantine-target-and-draft-reset")
+                    rollup_quarantine_demo(page, args.url, demo_repo)
+                    checks.append("rollup-pages-preserve-quarantine-controls")
                 if args.runtime_repo:
                     repo.fill(args.runtime_repo)
                     page.get_by_role("button", name="Load history", exact=True).click()

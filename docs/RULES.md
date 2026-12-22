@@ -22,6 +22,21 @@ Impact analysis returns reasoned affected edges and falls back to a wider/full s
 helpers/dynamic dependencies/deletions. It is not an authoritative test-selection oracle.
 The included synthetic corpus exercises selected rules; it is not independently labeled research.
 
+## Mock delegation
+
+A plain `patch("time.sleep")` replaces the wait. Adding `wraps=time.sleep` turns
+the mock into a spy that can still call the original. The same distinction
+applies to direct HTTP calls, clocks and async waits. The analyzer checks
+`patch` and `patch.object` at decorators and context managers.
+
+A side effect runs before the configured return value. A literal return value,
+including `None`, normally stops forwarding. An effect that calls the original
+can still execute it. A `DEFAULT` result falls through to the next behavior.
+Direct `Mock`, `MagicMock` and `AsyncMock` replacements follow the same checks
+for forwarding. A call inside a lambda can still run when the lambda builds a
+tuple or dictionary. Unknown callbacks retain the warning. Changes to a mock
+after installation and indirect aliases need manual review.
+
 ## Catalog
 
 These are review prompts. Use the [corpus measurements](RULE_METRICS.md) to inspect
@@ -29,27 +44,38 @@ individual examples and gaps. The rule version tracks matching semantics.
 
 ### FD-NET-001
 
-External network boundary (v1.0.0).
+External network boundary (v1.1.0).
 
 ### FD-NET-002
 
-Client transport is not controlled by a supported boundary (v1.1.0).
+Client transport is not controlled by a supported boundary (v1.2.0).
+
+A direct constructor such as `httpx.Client().get(url)` and an assigned client
+use the same transport check. This includes `await httpx.AsyncClient().get(url)`.
+A recognized transport or an active replacement at the client or method lookup
+can suppress the warning. Replacing `httpx.Client` leaves an earlier import or
+instance intact. Replacing `httpx.Client.get` affects later method lookups,
+including on an existing client. A bound method saved earlier keeps its original
+behavior. A proxy or unverified route in `mounts` can bypass the default transport and
+keeps the warning. Literal lists and tuples are matched before rebinding
+client names, including swaps. The analyzer does not predict which URL
+pattern will win or evaluate dynamic factories and starred unpacking.
 
 ### FD-TIME-001
 
-Fixed time delay (v1.1.0).
+Fixed time delay (v1.2.0).
 
 ### FD-TIME-002
 
-Wall-clock dependency (v1.0.0).
+Wall-clock dependency (v1.1.0).
 
 ### FD-TIME-003
 
-Polling uses a wall-clock deadline (v1.0.0).
+Polling uses a wall-clock deadline (v1.1.0).
 
 ### FD-ASYNC-001
 
-Time-based async waiting (v1.1.0).
+Time-based async waiting (v1.2.0).
 
 ### FD-ASYNC-002
 
@@ -121,4 +147,4 @@ Background worker without guaranteed join (v1.0.0).
 
 ### FD-POLL-001
 
-Polling relies on fixed sleep (v1.1.0).
+Polling relies on fixed sleep (v1.2.0).

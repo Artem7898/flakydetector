@@ -12,6 +12,7 @@ from typing import Protocol, cast
 from flakydetector.application import AnalyzeService
 from flakydetector.classifier.feature_extractor import FeatureExtractor
 from flakydetector.dataset.records import DEFAULT_MIN_RUNS, DatasetRecord
+from flakydetector.utils.provenance import PROVENANCE_VERSION
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -60,14 +61,14 @@ def prepare_samples(
     seen: set[tuple[str, str, str, str]] = set()
     for record in records:
         if (
-            record.provenance_version != 3
+            record.provenance_version != PROVENANCE_VERSION
             or not record.reviewed
             or (not record.review_notes.strip())
             or (record.label is None)
             or (record.source_code is None)
         ):
             raise ValueError(
-                "Every training record requires v3 provenance, a reviewed label and matching source snapshot",
+                f"Every training record requires v{PROVENANCE_VERSION} provenance, a reviewed label and matching source snapshot",
             )
         if record.runs_total < max(min_runs, record.min_runs):
             raise ValueError("Too few comparable attempts for the export or benchmark policy")

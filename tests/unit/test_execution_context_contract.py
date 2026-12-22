@@ -119,3 +119,23 @@ def test_pytest_92_enumerates_keys_but_hashes_only_effective_values():
     assert snapshot["comparable_under_recorded_context"] is True
     del config._inicfg
     assert execution_snapshot(config, [])["unavailable_keys"] == ["ini:configured_keys"]
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "flaky_trail_seed_id",
+        "flaky_trail_image",
+        "flaky_trail_experiment",
+        "flaky_trail_treatment_axis",
+        "flaky_trail_treatment",
+    ],
+)
+def test_experiment_inputs_split_observations_without_recording_raw_values(option):
+    def snapshot(value):
+        return execution_snapshot(Config(options={option: value}), [])
+
+    first = snapshot("control-only-value")
+    assert first != snapshot("different-value")
+    assert first == snapshot("control-only-value")
+    assert "control-only-value" not in json.dumps(first)

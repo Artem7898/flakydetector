@@ -31,6 +31,8 @@ CLIENTS = {
 }
 CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WSGITransport"}
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
+CLIENT_LOOKUPS = CLIENTS | {f"{client}.{method}" for client in CLIENTS for method in HTTP_METHODS}
+CLIENT_BINDINGS = CLIENT_LOOKUPS | CONTROLLED_TRANSPORTS
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
 TASK_FACTORIES = {"asyncio.create_task", "asyncio.ensure_future", "asyncio.Task"}
@@ -43,6 +45,39 @@ RANDOM_CALLS = {
     "numpy.random.randn",
     "numpy.random.randint",
 }
+
+
+def controlled_transport(
+    client: ast.Call, aliases: dict[str, str], bindings: dict[str, str]
+) -> bool:
+    """A controlled default transport can be overridden for individual URL patterns."""
+
+    def controlled(value: ast.expr) -> bool:
+        if isinstance(value, ast.Call):
+            return resolve(value.func, {**aliases, **bindings}) in CONTROLLED_TRANSPORTS
+        return isinstance(value, ast.Name) and bindings.get(value.id) in CONTROLLED_TRANSPORTS
+
+    default = False
+    for option in client.keywords:
+        value = option.value
+        if option.arg == "transport":
+            default = controlled(value)
+        elif option.arg is None:
+            return False
+        elif isinstance(value, ast.Constant) and value.value is None:
+            continue
+        elif option.arg == "proxy":
+            return False
+        elif option.arg == "mounts":
+            if not isinstance(value, ast.Dict) or None in value.keys:
+                return False
+            for route in value.values:
+                # A None route falls back to the default transport.
+                if isinstance(route, ast.Constant) and route.value is None:
+                    continue
+                if not controlled(route):
+                    return False
+    return default
 
 
 @dataclass
@@ -137,10 +172,30 @@ def restored_settings(function: Function, aliases: dict[str, str]) -> dict[ast.A
 
 
 def enrich_patterns(
-    tree: ast.Module, source: str, path: str, patterns: list[ASTPattern]
+    tree: ast.Module,
+    source: str,
+    path: str,
+    patterns: list[ASTPattern],
+    client_patches: dict[ast.Attribute, set[str]] | None = None,
 ) -> list[ASTPattern]:
     result = list(patterns)
     module_aliases = imports(tree)
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            client_alias = resolve(statement.value, module_aliases)
+            if client_alias in CLIENTS:
+                for target in statement.targets:
+                    if isinstance(target, ast.Name):
+                        module_aliases[target.id] = client_alias
+
+    def patched(lookup: ast.expr, target: str) -> bool:
+        # A name imported or captured earlier does not re-read the patched attribute.
+        return (
+            isinstance(lookup, ast.Attribute)
+            and client_patches is not None
+            and target in client_patches.get(lookup, ())
+        )
+
     lines = source.splitlines()
 
     def analyze(function: Function, qualified: str, class_name: str | None) -> None:
@@ -214,18 +269,24 @@ def enrich_patterns(
         def binding(value: ast.expr, state: State) -> tuple[str, bool]:
             """Resolve the RHS before replacing any of its targets."""
             if isinstance(value, ast.Name):
-                return state.types.get(value.id, ""), value.id in state.controlled
+                imported = aliases.get(value.id, "")
+                kind = state.types.get(value.id, imported if imported in CLIENTS else "")
+                return kind, value.id in state.controlled
+            if isinstance(value, ast.Attribute):
+                target = resolve(value, {**aliases, **state.types})
+                if target in CLIENT_LOOKUPS:
+                    owner = dotted(value).split(".")[0]
+                    return target, owner in state.controlled or patched(value, target)
             if not isinstance(value, ast.Call):
                 return "", False
             constructor = call_type(value, state)
             if constructor not in CLIENTS:
                 return constructor, False
-            transport = next((kw.value for kw in value.keywords if kw.arg == "transport"), None)
-            if isinstance(transport, ast.Call):
-                return constructor, call_type(transport, state) in CONTROLLED_TRANSPORTS
-            if isinstance(transport, ast.Name):
-                return constructor, state.types.get(transport.id) in CONTROLLED_TRANSPORTS
-            return constructor, False
+            if patched(value.func, constructor) or (
+                isinstance(value.func, ast.Name) and value.func.id in state.controlled
+            ):
+                return constructor, True
+            return constructor, controlled_transport(value, aliases, state.types)
 
         def bind(name: str, rhs: tuple[str, bool], state: State) -> None:
             kind, controlled = rhs
@@ -236,6 +297,23 @@ def enrich_patterns(
                 state.types[name] = kind
             if controlled:
                 state.controlled.add(name)
+
+        def bind_unpacked_clients(
+            target: ast.List | ast.Tuple, value: ast.expr, state: State
+        ) -> None:
+            if (
+                not isinstance(value, (ast.Tuple, ast.List))
+                or len(target.elts) != len(value.elts)
+                or any(isinstance(item, ast.Starred) for item in (*target.elts, *value.elts))
+            ):
+                return
+            # Capture the entire RHS before rebinding either side of a swap.
+            bindings = [binding(item, state) for item in value.elts]
+            for name, rhs in zip(target.elts, bindings, strict=True):
+                if isinstance(name, ast.Name) and (
+                    rhs[0] in CLIENT_BINDINGS or state.types.get(name.id) in CLIENT_BINDINGS
+                ):
+                    bind(name.id, rhs, state)
 
         def uncontrolled_draw(expr: ast.expr, state: State) -> bool:
             for node in ast.walk(expr):
@@ -255,12 +333,27 @@ def enrich_patterns(
                 raw = dotted(expr.func)
                 root_name = raw.split(".")[0]
                 owner, _, method = name.rpartition(".")
-                if (owner in CLIENTS and method in HTTP_METHODS) and (
-                    root_name not in state.controlled
+                client, operation = owner, method
+                controlled = root_name in state.controlled
+                # A constructor used directly as the receiver has no dotted name.
+                # Resolve its transport just as for a client assigned to a name.
+                if (
+                    isinstance(expr.func, ast.Attribute)
+                    and expr.func.attr in HTTP_METHODS
+                    and isinstance(expr.func.value, ast.Call)
+                ):
+                    client, controlled = binding(expr.func.value, state)
+                    operation = expr.func.attr
+                network_call = f"{client}.{operation}"
+                if (
+                    client in CLIENTS
+                    and operation in HTTP_METHODS
+                    and not controlled
+                    and not patched(expr.func, network_call)
                 ):
                     kw = next((k.value for k in expr.keywords if k.arg == "timeout"), None)
                     metadata: dict[str, JsonValue] = {
-                        "network_call": name,
+                        "network_call": network_call,
                         "is_mocked": False,
                     }
                     if (
@@ -274,7 +367,7 @@ def enrich_patterns(
                         "network_client_call",
                         C.NETWORK_DEPENDENCY,
                         S.HIGH,
-                        f"{name}: no supported deterministic transport was resolved",
+                        f"{network_call}: no supported deterministic transport was resolved",
                         "Use a controlled transport; verify the network boundary in an isolated experiment",
                         **metadata,
                     )
@@ -452,6 +545,8 @@ def enrich_patterns(
                                     state.random_values.add(t.id)
                                 if isinstance(value, ast.Call) and rhs[0] in TASK_FACTORIES:
                                     state.pending[t.id] = (value, "orphan_task")
+                            elif isinstance(t, (ast.List, ast.Tuple)):
+                                bind_unpacked_clients(t, value, state)
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"

@@ -14,7 +14,11 @@ One shared-fixture location can have several test associations. Inline statement
 
 ## Baseline policy
 
-Baseline schema binds base revision, scan scope, rule version and fingerprint version.
+The baseline binds the base revision and scope to explicit ruleset and fingerprint versions.
+Every finding must carry the current fingerprint and the exact version of its built-in or
+custom rule, including findings absent from the new analysis. Rebuild after a version change.
+A narrowed scan cannot create or compare baselines. SARIF `scopeComplete` is false for
+a narrowed scan even if `executionSuccessful` is true.
 Use a reviewed base: the head PR cannot approve itself. New and worsened findings can fail CI;
 existing debt stays visible. A disappearance is resolved only after complete comparable analysis.
 Missing/corrupt/mismatched baseline or scanner failure is operational/inconclusive exit 2.

@@ -12,6 +12,11 @@ from uuid import uuid4
 from flakydetector.utils.database import connect_private_database, enable_wal
 
 
+def is_strict_xpass(outcome: str, longrepr: object) -> bool:
+    """Retry plugins can rewrite a strict XPASS failure before logreport."""
+    return outcome in {"failed", "rerun"} and str(longrepr).startswith("[XPASS(strict)]")
+
+
 class TrailStorage:
     def __init__(self, db_path: str | Path = "flaky_trails.db") -> None:
         self.db_path = Path(db_path)
@@ -172,9 +177,7 @@ class TrailStorage:
             ).fetchall()
             reports = {
                 str(row[0]): (
-                    "xpassed"
-                    if str(row[1]) == "failed" and str(row[3]).startswith("[XPASS(strict)]")
-                    else str(row[1]),
+                    "xpassed" if is_strict_xpass(str(row[1]), row[3]) else str(row[1]),
                     bool(row[4]),
                 )
                 for row in rows
@@ -205,12 +208,12 @@ class TrailStorage:
         # Missing setup/teardown means the attempt was never fully observed.
         if "setup" not in reports or "teardown" not in reports:
             return "incomplete"
+        # Imported events can explicitly report an error in any phase. Pytest also
+        # reports setup and teardown errors as failures, sometimes without a call.
         if any(
-            (
-                outcome in {"failed", "rerun"} and (not xfail)
-                for phase, (outcome, xfail) in reports.items()
-                if phase != "call"
-            ),
+            not expected
+            and (outcome == "error" or (phase != "call" and outcome in {"failed", "rerun"}))
+            for phase, (outcome, expected) in reports.items()
         ):
             return "error"
         call = reports.get("call")

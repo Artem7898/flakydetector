@@ -16,10 +16,22 @@ def location(finding: StaticFinding) -> str:
     return f"{finding.location.file_path}:{finding.location.line_start}"
 
 
+def scope_summary(response: AnalysisResponse) -> str:
+    scope = response.scan_scope
+    if scope is None:
+        return "Original scan scope unknown."
+    return (
+        f"Scan mode {scope.effective_mode} (requested {scope.requested_mode}). "
+        f"Selected {response.files_selected} of {scope.files_available} target files. "
+        f"Parsed {response.files_parsed}."
+    )
+
+
 def render_report(response: AnalysisResponse, fmt: str, *, fail_on: str, new_only: bool) -> str:
     if fmt == "junit":
         return junit(response, fail_on=fail_on, new_only=new_only)
     summary = f"Analysis: {response.status}. Static candidates: {response.test_candidates}. Findings: {len(response.findings)}."
+    summary += " " + scope_summary(response)
     headings = ("Rule", "Severity", "State", "Location", "Finding")
     rows = [
         (f.rule_id, f.severity.value, f.baseline_state, location(f), f.title)
@@ -68,6 +80,8 @@ def render_report(response: AnalysisResponse, fmt: str, *, fail_on: str, new_onl
 
 def junit(response: AnalysisResponse, *, fail_on: str, new_only: bool) -> str:
     suite = ET.Element("testsuite", name="FlakyDetector static policy")
+    properties = ET.SubElement(suite, "properties")
+    ET.SubElement(properties, "property", name="scan_scope", value=scope_summary(response))
     errors = int(response.status != "ok")
     failures = 0
     if errors or not response.findings:
@@ -87,5 +101,7 @@ def junit(response: AnalysisResponse, *, fail_on: str, new_only: bool) -> str:
             failures += 1
             ET.SubElement(case, "failure", message=f.title, type="StaticRisk").text = NOTICE
         ET.SubElement(case, "system-out").text = f"{f.severity.value} {f.baseline_state}: {f.title}"
-    suite.attrib.update(tests=str(len(suite)), errors=str(errors), failures=str(failures))
+    suite.attrib.update(
+        tests=str(len(suite.findall("testcase"))), errors=str(errors), failures=str(failures)
+    )
     return ET.tostring(suite, encoding="unicode")

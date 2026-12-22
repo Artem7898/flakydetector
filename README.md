@@ -124,7 +124,10 @@ uv run --frozen flakydetector . --format junit --output artifacts/static.xml --f
 
 Changed-only scans keep parent fixtures in scope. Shared or deleted inputs,
 unknown changes and empty diffs trigger a full scan. Baselines require a full scan.
-**Regenerate pre-0.3.0 baselines** with fingerprint 2 and rule set 3.1.0.
+JSON records the requested and effective scan mode in `scan_scope`. A narrowed
+report cannot satisfy a full static policy, even when every selected file parsed.
+**Rebuild old baselines** with fingerprint 2 and rule set 3.2.0. Every saved
+finding must carry its matching rule and fingerprint versions.
 The [integration guide](docs/MIGRATION_0.3.0.md) covers trusted Python call rules,
 [GitLab CI](.gitlab-ci.yml) and the [pre-commit hook](.pre-commit-hooks.yaml).
 
@@ -189,6 +192,9 @@ allow up to 10,000 events and 4 MB of stored JSON. Follow `next_cursor` for page
 history. Use `report --run-id RUN_ID` for one run or export larger histories for
 offline analysis. The daily rollup counts call outcomes including retries. It
 uses UTC completion dates and returns an exclusive `next_cursor` for older pages.
+Quarantine controls remain available on each page. The first-attempt rate
+requires an observed attempt 1. Missing history after pruning cannot turn a
+successful retry into a successful first attempt.
 
 ```bash
 uv run --frozen flakydetector-evidence --db /tmp/flaky-events.db \
@@ -197,8 +203,7 @@ uv run --frozen flakydetector-evidence --db /tmp/flaky-events.db \
 
 Requesting a static severity threshold without supplying a trusted analysis to
 `report --policy` now exits 2. See the [gate example](docs/MONITORS.md).
- An oversized legacy
-row returns an error and remains available for offline database inspection.
+An oversized legacy row returns an error and remains available for offline database inspection.
 Pruning is an explicit operation, not a silently installed scheduler:
 
 ```bash
@@ -228,10 +233,12 @@ flowchart LR
 
 Static discovery approximates pytest defaults. Dynamic mocks, generated tests,
 aliases and indirect fixture effects can be missed. Helpers may be inconclusive.
-The [96 paired controls](docs/RULE_METRICS.md) are development regressions.
+The [108 synthetic controls](docs/RULE_METRICS.md) are development regressions.
 They cannot estimate production precision or recall. Retries can be correlated.
 Context recording cannot establish independence or causation. The project ships
-no calibrated probability model. See [architecture](docs/architecture.txt) and
+no calibrated probability model. [Training](docs/BENCHMARK.md) requires freshly
+recorded provenance v4 to separate seeds, images and experiment conditions.
+See [architecture](docs/architecture.txt) and
 [the baseline audit](docs/AUDIT.md).
 
 ## Verify the candidate

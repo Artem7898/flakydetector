@@ -48,6 +48,7 @@ class ExecutionEvent(ValueModel):
     expected: bool = False
     failure_kind: Literal[
         "assertion",
+        "strict_xpass",
         "exception",
         "timeout",
         "infrastructure",

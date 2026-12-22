@@ -1,5 +1,6 @@
 // UI text only. Keep recorded facts, filenames, rule IDs and server diagnostics verbatim.
 export const ru = {
+  "Quarantine records could not be loaded. Retry loading history.": "Не удалось загрузить записи карантина. Обновите историю.",
   "Go to results": "К результатам",
   "ANALYSIS WORKSPACE": "РАБОЧАЯ ОБЛАСТЬ",
   "Inspect Python code without running it. A static risk score does not predict a failure rate.": "Проверка кода Python без запуска. Статический индекс риска не предсказывает частоту сбоев.",
@@ -173,6 +174,7 @@ export const ru = {
   "low": "низкий",
   "terminal attempt": "завершённая попытка",
   "incomplete attempt": "незавершённая попытка",
+  "First-attempt rates count only terminal outcomes of attempt 1. Final rates use the last recorded attempt.": "В доле сбоев первых попыток учтены только завершённые попытки № 1. Итоговая доля учитывает последнюю записанную попытку.",
   "First terminal attempts per invocation; retries and expected outcomes are reported separately.": "Первые завершённые попытки каждого запуска теста. Повторы и ожидаемые исходы учитываются отдельно.",
   "No production SLO is inferred from synthetic tests.": "Синтетические тесты не определяют SLO в производственной среде.",
   "Repeated invocations within one run may be correlated.": "Повторные вызовы в одном прогоне могут зависеть друг от друга.",
@@ -189,7 +191,7 @@ export const ru = {
   "displayed content is redacted and may differ": "содержимое показано с изъятиями и может отличаться",
   "recorded attempts": "попыток",
   "detected monitor observations": "срабатываний мониторов",
-  "confidence": "уверенность",
+  "Original API codes": "Исходные коды API",
   "event references": "ссылок на события",
   "monitor version": "версия монитора",
   "attempt": "попытка",
