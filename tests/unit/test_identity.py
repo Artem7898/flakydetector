@@ -33,3 +33,21 @@ def test_fingerprint_interoperability_and_versioned_migration():
         compare(result, legacy, expected_revision="83d8216", scope=".")
     with pytest.raises(ValueError):
         Baseline.model_validate(base.model_dump(exclude={"fingerprint_version"}))
+
+
+def test_index_once_per_file_preserves_occurrences(monkeypatch):
+    from flakydetector.reporting import findings
+
+    seen = []
+    original = findings.imports
+
+    def observed(tree):
+        seen.append(tree)
+        return original(tree)
+
+    monkeypatch.setattr(findings, "imports", observed)
+    source = "import time\ndef test_x():\n    é=1; time.sleep(1); time.sleep(1)\n"
+    result = AnalyzeService().analyze({"test_x.py": source, "test_y.py": source})
+    assert len(seen) == 2
+    assert len({f.finding_id for f in result.findings}) == 4
+    assert [f.location.column_start for f in result.findings] == [10, 25, 10, 25]

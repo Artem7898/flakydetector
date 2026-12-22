@@ -48,49 +48,55 @@ def structural_key(value: object) -> str:
     return repr(value)
 
 
-def signature(pattern: ASTPattern, tree: ast.Module | None, source: str) -> str:
-    if tree is None:
-        return pattern.pattern_type
-    loc = pattern.location
-    lines = source.splitlines()
-    candidates = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.expr, ast.stmt))
-        and n.lineno == loc.line_start
-        and (
-            loc.column_start is None
-            or character_column(lines, n.lineno, n.col_offset) == loc.column_start
-        )
-    ]
-    # Prefer the whole call/operator at the reported coordinate, not its Name child.
-    preferred = [
-        n for n in candidates if isinstance(n, (ast.Call, ast.Compare, ast.Assign, ast.AugAssign))
-    ]
-    node = (
-        max(preferred or candidates, key=lambda n: len(structural_key(n))) if candidates else None
-    )
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return digest([pattern.pattern_type, node.name, structural_key(node.args)])
-    if node is None:
-        return pattern.pattern_type
-    return structural_key(Canonical(imports(tree)).visit(copy.deepcopy(node)))
+class SignatureIndex:
+    """Resolve all findings in a file with one walk and a single import map."""
+
+    def __init__(self, source: str, coordinates: set[tuple[int, int | None]]) -> None:
+        self.nodes: dict[tuple[int, int | None], list[ast.AST]] = defaultdict(list)
+        self.aliases: dict[str, str] = {}
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError):
+            return
+        self.aliases = imports(tree)
+        lines = source.splitlines()
+        requested_lines = {line for line, _ in coordinates}
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.expr, ast.stmt)) or node.lineno not in requested_lines:
+                continue
+            column = character_column(lines, node.lineno, node.col_offset)
+            if column is not None and (node.lineno, column) in coordinates:
+                self.nodes[node.lineno, column].append(node)
+            if (node.lineno, None) in coordinates:
+                self.nodes[node.lineno, None].append(node)
+
+    def signature(self, pattern: ASTPattern) -> str:
+        loc = pattern.location
+        candidates = self.nodes.get((loc.line_start, loc.column_start))
+        if not candidates:
+            return pattern.pattern_type
+        # Prefer the entire call/operator over a name at the same position.
+        preferred = [
+            n
+            for n in candidates
+            if isinstance(n, (ast.Call, ast.Compare, ast.Assign, ast.AugAssign))
+        ]
+        node = max(preferred or candidates, key=lambda n: len(structural_key(n)))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return digest([pattern.pattern_type, node.name, structural_key(node.args)])
+        return structural_key(Canonical(self.aliases).visit(copy.deepcopy(node)))
 
 
 def build_findings(
     response: AnalysisResponse, sources: Mapping[str, str]
 ) -> tuple[StaticFinding, ...]:
-    trees: dict[str, ast.Module | None] = {}
-    for path, code in sources.items():
-        try:
-            trees[path] = ast.parse(code)
-        except (SyntaxError, ValueError, RecursionError):
-            trees[path] = None
+    coordinates: dict[str, set[tuple[int, int | None]]] = defaultdict(set)
     grouped: dict[tuple[str, int, int, str, str], list[tuple[ASTPattern, str]]] = defaultdict(list)
     for result in response.results:
         for p in result.patterns:
             if p.confidence < 0.5:
                 continue
+            coordinates[p.location.file_path].add((p.location.line_start, p.location.column_start))
             key = (
                 p.location.file_path,
                 p.location.line_start,
@@ -104,6 +110,10 @@ def build_findings(
                 else ""
             )
             grouped[key].append((p, nodeid))
+    indices = {
+        path: SignatureIndex(sources.get(path, ""), positions)
+        for path, positions in coordinates.items()
+    }
     occurrences: dict[str, int] = defaultdict(int)
     findings: list[StaticFinding] = []
     for _key, associations in sorted(grouped.items()):
@@ -119,7 +129,7 @@ def build_findings(
                 pattern.location.class_name,
                 pattern.location.function_name,
                 rule.id,
-                signature(pattern, trees.get(path), sources.get(path, "")),
+                indices[pattern.location.file_path].signature(pattern),
             ],
         )
         occurrence = occurrences[base]
