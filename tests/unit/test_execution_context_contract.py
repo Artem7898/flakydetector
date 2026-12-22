@@ -102,3 +102,20 @@ def test_collection_order_is_preserved_not_sorted_away():
     second = execution_snapshot(Config(), ["test_a.py::test_b", "test_a.py::test_a"])
     assert first["collection_count"] == second["collection_count"] == 2
     assert first != second
+
+
+def test_pytest_92_enumerates_keys_but_hashes_only_effective_values():
+    class Current(Config):
+        def getini(self, name):
+            if name == "plugin_option":
+                return "effective"
+            raise ValueError
+
+    config = Current()
+    del config.inicfg
+    config._inicfg = {"plugin_option": object()}
+    snapshot = execution_snapshot(config, [])
+    assert snapshot["effective_ini_hashes"] == {"plugin_option": hash_value("effective")}
+    assert snapshot["comparable_under_recorded_context"] is True
+    del config._inicfg
+    assert execution_snapshot(config, [])["unavailable_keys"] == ["ini:configured_keys"]
