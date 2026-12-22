@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from flakydetector.analyzer.ast_analyzer import EXCLUDE
+from flakydetector.analyzer.ast_analyzer import selected as selected
 from flakydetector.models.domain import AnalysisDiagnostic
 from flakydetector.security.privacy import safe_path
 from flakydetector.utils.config import Settings
@@ -25,18 +26,6 @@ class InputError(ValueError):
 class SourceBundle:
     sources: dict[str, str]
     diagnostics: tuple[AnalysisDiagnostic, ...] = ()
-
-
-def selected(path: PurePosixPath) -> bool:
-    return (
-        path.suffix == ".py"
-        and (
-            path.name == "conftest.py"
-            or path.name.startswith("test_")
-            or path.name.endswith("_test.py")
-        )
-        and (not any(part in EXCLUDE for part in path.parts))
-    )
 
 
 def decode(data: bytes, path: str, limit: int) -> str:

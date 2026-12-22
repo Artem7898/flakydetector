@@ -127,3 +127,19 @@ def test_file_read():
 
     file_patterns = [p for p in patterns if p.pattern_type == "file_without_context"]
     assert len(file_patterns) == 0
+
+
+def test_complexity_boundary_is_exclusive(ast_analyzer: ASTAnalyzer) -> None:
+    for branches in (9, 10):
+        source = "def test_x():\n" + "    if flag: pass\n" * branches
+        result = ast_analyzer.analyze_source(source, "test_x.py")
+        assert result.ok
+        assert ASTAnalyzer.pattern_stats((result,)).get("high_complexity", 0) == int(branches == 10)
+
+
+def test_wall_clock_dependency_excludes_monotonic(ast_analyzer: ASTAnalyzer) -> None:
+    source = "import time\ndef test_x():\n    time.monotonic()\n    time.time()\n"
+    result = ast_analyzer.analyze_source(source, "test_x.py")
+    assert [p.location.line_start for p in result.patterns if p.pattern_type == "datetime_now"] == [
+        4
+    ]

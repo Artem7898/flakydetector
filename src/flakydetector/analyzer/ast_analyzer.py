@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 
 from flakydetector.analyzer.fixture_parser import FixtureParser
 from flakydetector.analyzer.syntax import (
@@ -55,6 +55,19 @@ NETWORK = {
     "socket.connect",
 }
 EXCLUDE = {".git", ".venv", "venv", "__pycache__", "node_modules", "dist", "build"}
+
+
+def selected(path: PurePath, excluded: set[str] | None = None) -> bool:
+    excluded = EXCLUDE if excluded is None else excluded
+    return (
+        path.suffix == ".py"
+        and (
+            path.name == "conftest.py"
+            or path.name.startswith("test_")
+            or path.name.endswith("_test.py")
+        )
+        and (not any(part in excluded for part in path.parts))
+    )
 
 
 @dataclass(slots=True, kw_only=True)
@@ -684,16 +697,22 @@ class ASTAnalyzer:
             )
 
     def analyze_directory(
-        self, directory: Path, pattern: str = "**/test_*.py", exclude: set[str] | None = None
+        self, directory: Path, pattern: str | None = None, exclude: set[str] | None = None
     ) -> dict[str, SourceAnalysis]:
+        """Use CLI discovery by default. An explicit glob replaces only the naming convention."""
         if not directory.is_dir():
             raise ValueError(f"Not a directory: {directory}")
         excluded = EXCLUDE if exclude is None else exclude
         return {
             str(p): self.analyze_file(p)
-            for p in sorted(directory.glob(pattern))
+            for p in sorted(directory.glob(pattern if pattern is not None else "**/*.py"))
             if not p.is_symlink()
-            and (not any(x in excluded for x in p.relative_to(directory).parts))
+            and p.is_file()
+            and (
+                selected(p.relative_to(directory), excluded)
+                if pattern is None
+                else not any(x in excluded for x in p.relative_to(directory).parts)
+            )
         }
 
     @staticmethod
