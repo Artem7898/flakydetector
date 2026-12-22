@@ -74,3 +74,48 @@ def test_attempt_reconstruction_keeps_scopes_separate(field, other):
     ]
     with pytest.raises(ValueError, match="One workspace/repository"):
         reliability_metrics(rows + other_rows)
+
+
+@pytest.mark.parametrize("incomplete", [1, 3])
+def test_retry_inside_partial_history_remains_observed(incomplete):
+    failed, passed = (2, 3) if incomplete == 1 else (1, 2)
+    history = [
+        event
+        for number in (3, 2, 1)
+        for event in events(
+            "error" if number == failed else "passed",
+            attempt=number,
+            when=NOW + timedelta(seconds=5 * number),
+        )
+        if number != incomplete or event.phase != "teardown"
+    ]
+    metrics = reliability_metrics(history)
+    assert metrics["pass_on_retry_count"] == 1
+    assert metrics["first_attempt_failure_rate"] == (None if incomplete == 1 else 1)
+    assert metrics["final_failure_rate"] == (None if incomplete == 3 else 0)
+    retry = observation(history, "pass_on_retry")
+    assert retry.status == "detected"
+    assert set(retry.evidence_ids) == {e.event_id for e in history if e.attempt in {failed, passed}}
+
+
+def test_larger_number_with_earlier_timestamp_is_not_a_retry():
+    history = events("failed", when=NOW + timedelta(seconds=10)) + events("passed", attempt=2)
+    assert observation(history, "pass_on_retry").status == "not_detected"
+    assert reliability_metrics(history)["pass_on_retry_count"] == 0
+
+
+def test_each_failure_links_to_first_eligible_pass_and_counts_invocation_once():
+    # Number 3 starts too soon for number 1, but after number 2.
+    history = [
+        event
+        for number, offset in enumerate([10, 0, 5, 15, 20], start=1)
+        for event in events(
+            "failed" if number < 3 else "passed",
+            attempt=number,
+            when=NOW + timedelta(seconds=offset),
+        )
+    ]
+    retry = observation(history, "pass_on_retry")
+    assert retry.status == "detected"
+    assert set(retry.evidence_ids) == {e.event_id for e in history if e.attempt <= 4}
+    assert reliability_metrics(history)["pass_on_retry_count"] == 1

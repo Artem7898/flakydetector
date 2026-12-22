@@ -30,12 +30,9 @@ def reliability_metrics(
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     attempts = attempts_from_events(events)
-    earliest: dict[InvocationKey, Attempt] = {}
     last: dict[InvocationKey, Attempt] = {}
     for a in attempts:
         key = invocation_key(a)
-        if key not in earliest or a.attempt < earliest[key].attempt:
-            earliest[key] = a
         if key not in last or a.attempt > last[key].attempt:
             last[key] = a
     # Retention and partial imports can leave an invocation starting at a retry.
@@ -59,13 +56,15 @@ def reliability_metrics(
         for node, rows in by_node.items()
         if any(len({a.run_id for a in group}) >= 2 for group in comparable_groups(rows))
     }
-    retry_invocations = 0
-    for key, a in earliest.items():
-        b = last[key]
-        if a.outcome in {"failed", "error"} and b.outcome == "passed" and (a.attempt < b.attempt):
-            from flakydetector.runtime.monitors import compatible
-
-            retry_invocations += compatible(a.provenance, b.provenance) == "compatible"
+    # Count the same pairs the monitor actually witnessed. Multiple failures
+    # before a pass still represent just one invocation, even across partial imports.
+    retry_evidence = {
+        event_id
+        for observation in observations
+        if observation.monitor == "pass_on_retry" and observation.status == "detected"
+        for event_id in observation.evidence_ids
+    }
+    retry_invocations = len({invocation_key(e) for e in events if e.event_id in retry_evidence})
     histories: dict[str, list[LifecycleEvent]] = defaultdict(list)
     for e in lifecycle:
         histories[e.finding_id].append(e)

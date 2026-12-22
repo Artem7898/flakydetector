@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from datetime import datetime
+from heapq import heappop, heappush
 from math import sqrt
 from statistics import median
 from typing import Literal, Protocol, cast
@@ -189,6 +191,21 @@ def comparable_groups(attempts: Sequence[Attempt], *, axis: str = "none") -> lis
     return groups
 
 
+def _retry_pairs(group: Sequence[Attempt]) -> Iterator[tuple[Attempt, Attempt]]:
+    """Pair complete comparable failures with the first eligible higher-numbered pass."""
+    # A higher attempt number alone does not establish chronological order.
+    # Process by number and retain failures ordered by start time per invocation.
+    # Each failure enters and leaves its heap at most once.
+    pending: dict[InvocationKey, list[tuple[datetime, int, Attempt]]] = defaultdict(list)
+    for attempt in sorted(group, key=lambda a: a.attempt):
+        failures = pending[invocation_key(attempt)]
+        if attempt.outcome in {"failed", "error"}:
+            heappush(failures, (attempt.started_at, attempt.attempt, attempt))
+        elif attempt.outcome == "passed":
+            while failures and failures[0][0] <= attempt.started_at:
+                yield heappop(failures)[2], attempt
+
+
 def wilson(failures: int, n: int) -> tuple[float, float]:
     if n == 0:
         return (0.0, 1.0)
@@ -297,22 +314,9 @@ class MonitorEngine:
             rows = by_node[nodeid]
             groups = comparable_groups(rows)
             emit = _Emitter(nodeid, observations)
-            retry: list[Attempt] = []
-            for group in groups:
-                passes: dict[InvocationKey, list[Attempt]] = defaultdict(list)
-                for a in group:
-                    if a.outcome == "passed":
-                        passes[invocation_key(a)].append(a)
-                for a in group:
-                    if a.outcome not in {"failed", "error"}:
-                        continue
-                    later = [
-                        b
-                        for b in passes.get(invocation_key(a), ())
-                        if b.attempt > a.attempt and b.started_at >= a.started_at
-                    ]
-                    if later:
-                        retry.extend([a, min(later, key=lambda b: b.attempt)])
+            retry = [
+                attempt for group in groups for pair in _retry_pairs(group) for attempt in pair
+            ]
             emit(
                 "pass_on_retry",
                 True if retry else False if groups else None,
@@ -326,10 +330,15 @@ class MonitorEngine:
             )
             intermittent: list[Attempt] = []
             for group in groups:
-                passing = [a for a in group if a.outcome == "passed"]
-                failing = [a for a in group if a.outcome in {"failed", "error"}]
-                for a in passing:
-                    for b in failing:
+                # One representative per run avoids comparing every retry
+                # with every failure in a long, single-run history.
+                passing: dict[str, Attempt] = {}
+                failing: dict[str, Attempt] = {}
+                for a in group:
+                    outcomes = passing if a.outcome == "passed" else failing
+                    outcomes.setdefault(a.run_id, a)
+                for a in passing.values():
+                    for b in failing.values():
                         if a.run_id != b.run_id:
                             intermittent.extend([a, b])
                             break
