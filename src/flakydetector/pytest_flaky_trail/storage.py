@@ -205,12 +205,12 @@ class TrailStorage:
         # Missing setup/teardown means the attempt was never fully observed.
         if "setup" not in reports or "teardown" not in reports:
             return "incomplete"
+        # Imported events can explicitly report an error in any phase. Pytest also
+        # reports setup and teardown errors as failures, sometimes without a call.
         if any(
-            (
-                outcome in {"failed", "rerun"} and (not xfail)
-                for phase, (outcome, xfail) in reports.items()
-                if phase != "call"
-            ),
+            not expected
+            and (outcome == "error" or (phase != "call" and outcome in {"failed", "rerun"}))
+            for phase, (outcome, expected) in reports.items()
         ):
             return "error"
         call = reports.get("call")
