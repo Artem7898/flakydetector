@@ -35,6 +35,12 @@ from flakydetector.cli import main
         ("c=httpx.Client(transport=mock); c=httpx.Client(); c.get(url)", 1),
         ("c=httpx.Client(); other=c; c=httpx.Client(transport=mock); other.get(url)", 1),
         ("c=httpx.Client(); c=object(); c.get(url)", 0),
+        ("c=httpx.Client(transport=mock)\nc, u = httpx.Client(), url\nc.get(u)", 1),
+        ("c=httpx.Client()\n[c, u] = [httpx.Client(transport=mock), url]\nc.get(u)", 0),
+        ("c=httpx.Client(); m=httpx.Client(transport=mock)\nc,m=m,c\nm.get(url)", 1),
+        ("c=httpx.Client(); m=httpx.Client(transport=mock)\nc,m=m,c\nc.get(url)", 0),
+        ("t,m=httpx.HTTPTransport(),mock\nhttpx.Client(transport=t).get(url)", 1),
+        ("t,m=httpx.HTTPTransport(),mock\nhttpx.Client(transport=m).get(url)", 0),
     ],
 )
 def test_transport_follows_client_binding(tmp_path, capsys, body, expected):
@@ -60,9 +66,18 @@ def test_transport_follows_client_binding(tmp_path, capsys, body, expected):
         ("transport=mock", False),
         ("transport=httpx.MockTransport(handler)", False),
         ("transport=unknown", True),
+        ("transport=mock, mounts={'https://': httpx.HTTPTransport()}", True),
+        ("transport=mock, mounts={'https://': mock}", False),
+        ("transport=mock, mounts={'https://': None}", False),
+        ("transport=mock, mounts=None, proxy=None", False),
+        ("transport=mock, mounts=other", True),
+        ("transport=mock, proxy=proxy", True),
+        ("transport=mock, **options", True),
     ],
 )
 def test_inline_constructor_matches_bound_client(constructor, prefix, transport, detected):
+    if constructor == "AsyncClient":
+        transport = transport.replace("httpx.HTTPTransport", "httpx.AsyncHTTPTransport")
     make = f"ClientAlias({transport})"
     call = ".get('https://example.invalid', timeout=1.25)"
     results = []
@@ -82,3 +97,10 @@ def test_inline_constructor_matches_bound_client(constructor, prefix, transport,
         {"network_call": f"httpx.{constructor}.get", "is_mocked": False, "timeout_seconds": 1.25}
     ]
     assert results[0] == results[1] == (expected if detected else [])
+
+
+@pytest.mark.parametrize("rhs", ["factory()", "(1,)", "(*clients, url)"])
+def test_unresolved_unpacking_does_not_invent_a_controlled_client(rhs):
+    code = f"import httpx\ndef test_check():\n    c=httpx.Client()\n    c, u={rhs}\n    c.get(u)"
+    report = AnalyzeService().analyze({"test_check.py": code})
+    assert [finding.rule_id for finding in report.findings] == ["FD-NET-002"]

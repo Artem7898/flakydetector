@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import builtins
 
-from flakydetector.analyzer.semantics import CLIENTS, CONTROLLED_TRANSPORTS
+from flakydetector.analyzer.semantics import CLIENTS, controlled_transport
 from flakydetector.analyzer.syntax import argument, dotted, mock_default, resolve
 
 MOCKS = {"unittest.mock.Mock", "unittest.mock.MagicMock", "unittest.mock.AsyncMock"}
@@ -51,12 +51,7 @@ def _controlled_client(result: ast.expr | None, aliases: dict[str, str]) -> bool
         return not result.args and all(
             kw.arg in {"name", "spec", "spec_set"} for kw in result.keywords
         )
-    transport = next((kw.value for kw in result.keywords if kw.arg == "transport"), None)
-    return (
-        factory in CLIENTS
-        and isinstance(transport, ast.Call)
-        and resolve(transport.func, aliases) in CONTROLLED_TRANSPORTS
-    )
+    return factory in CLIENTS and controlled_transport(result, aliases, {})
 
 
 def _dispatch(node: ast.Call, aliases: dict[str, str], *, client: bool) -> bool:

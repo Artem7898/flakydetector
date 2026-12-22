@@ -32,6 +32,7 @@ CLIENTS = {
 CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WSGITransport"}
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
 CLIENT_LOOKUPS = CLIENTS | {f"{client}.{method}" for client in CLIENTS for method in HTTP_METHODS}
+CLIENT_BINDINGS = CLIENT_LOOKUPS | CONTROLLED_TRANSPORTS
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
 TASK_FACTORIES = {"asyncio.create_task", "asyncio.ensure_future", "asyncio.Task"}
@@ -44,6 +45,39 @@ RANDOM_CALLS = {
     "numpy.random.randn",
     "numpy.random.randint",
 }
+
+
+def controlled_transport(
+    client: ast.Call, aliases: dict[str, str], bindings: dict[str, str]
+) -> bool:
+    """A controlled default transport can be overridden for individual URL patterns."""
+
+    def controlled(value: ast.expr) -> bool:
+        if isinstance(value, ast.Call):
+            return resolve(value.func, {**aliases, **bindings}) in CONTROLLED_TRANSPORTS
+        return isinstance(value, ast.Name) and bindings.get(value.id) in CONTROLLED_TRANSPORTS
+
+    default = False
+    for option in client.keywords:
+        value = option.value
+        if option.arg == "transport":
+            default = controlled(value)
+        elif option.arg is None:
+            return False
+        elif isinstance(value, ast.Constant) and value.value is None:
+            continue
+        elif option.arg == "proxy":
+            return False
+        elif option.arg == "mounts":
+            if not isinstance(value, ast.Dict) or None in value.keys:
+                return False
+            for route in value.values:
+                # A None route falls back to the default transport.
+                if isinstance(route, ast.Constant) and route.value is None:
+                    continue
+                if not controlled(route):
+                    return False
+    return default
 
 
 @dataclass
@@ -252,12 +286,7 @@ def enrich_patterns(
                 isinstance(value.func, ast.Name) and value.func.id in state.controlled
             ):
                 return constructor, True
-            transport = next((kw.value for kw in value.keywords if kw.arg == "transport"), None)
-            if isinstance(transport, ast.Call):
-                return constructor, call_type(transport, state) in CONTROLLED_TRANSPORTS
-            if isinstance(transport, ast.Name):
-                return constructor, state.types.get(transport.id) in CONTROLLED_TRANSPORTS
-            return constructor, False
+            return constructor, controlled_transport(value, aliases, state.types)
 
         def bind(name: str, rhs: tuple[str, bool], state: State) -> None:
             kind, controlled = rhs
@@ -268,6 +297,23 @@ def enrich_patterns(
                 state.types[name] = kind
             if controlled:
                 state.controlled.add(name)
+
+        def bind_unpacked_clients(
+            target: ast.List | ast.Tuple, value: ast.expr, state: State
+        ) -> None:
+            if (
+                not isinstance(value, (ast.Tuple, ast.List))
+                or len(target.elts) != len(value.elts)
+                or any(isinstance(item, ast.Starred) for item in (*target.elts, *value.elts))
+            ):
+                return
+            # Capture the entire RHS before rebinding either side of a swap.
+            bindings = [binding(item, state) for item in value.elts]
+            for name, rhs in zip(target.elts, bindings, strict=True):
+                if isinstance(name, ast.Name) and (
+                    rhs[0] in CLIENT_BINDINGS or state.types.get(name.id) in CLIENT_BINDINGS
+                ):
+                    bind(name.id, rhs, state)
 
         def uncontrolled_draw(expr: ast.expr, state: State) -> bool:
             for node in ast.walk(expr):
@@ -499,6 +545,8 @@ def enrich_patterns(
                                     state.random_values.add(t.id)
                                 if isinstance(value, ast.Call) and rhs[0] in TASK_FACTORIES:
                                     state.pending[t.id] = (value, "orphan_task")
+                            elif isinstance(t, (ast.List, ast.Tuple)):
+                                bind_unpacked_clients(t, value, state)
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"

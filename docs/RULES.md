@@ -56,7 +56,10 @@ A recognized transport or an active replacement at the client or method lookup
 can suppress the warning. Replacing `httpx.Client` leaves an earlier import or
 instance intact. Replacing `httpx.Client.get` affects later method lookups,
 including on an existing client. A bound method saved earlier keeps its original
-behavior. Unknown factories and per-URL transport routing need separate review.
+behavior. A proxy or unverified route in `mounts` can bypass the default transport and
+keeps the warning. Literal lists and tuples are matched before rebinding
+client names, including swaps. The analyzer does not predict which URL
+pattern will win or evaluate dynamic factories and starred unpacking.
 
 ### FD-TIME-001
 
