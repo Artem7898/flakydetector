@@ -37,6 +37,14 @@ for forwarding. A call inside a lambda can still run when the lambda builds a
 tuple or dictionary. Unknown callbacks retain the warning. Changes to a mock
 after installation and indirect aliases need manual review.
 
+## JavaScript and TypeScript
+
+The [separate Node CLI](OPERATIONS.md) reports four additional IDs for direct
+calls in supported test callbacks. They are `FD-JS-NET-001` for `fetch`,
+`FD-JS-RANDOM-001` for `Math.random`, `FD-JS-TIME-001` for `Date.now` and
+`FD-JS-TIME-002` for `setTimeout`. Their file locations affect identity.
+The following versioned catalog and regression measurements cover Python.
+
 ## Catalog
 
 These are review prompts. Use the [corpus measurements](RULE_METRICS.md) to inspect

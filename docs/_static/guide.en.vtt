@@ -1,0 +1,58 @@
+WEBVTT
+
+00:00:00.900 --> 00:00:07.673
+Welcome to Flaky Detector. Let's review a Python test, then check what happened when a test actually ran.
+
+00:00:08.513 --> 00:00:15.051
+Start the API in one terminal, and the dashboard in another. The guide below has the setup commands.
+
+00:00:15.891 --> 00:00:22.578
+Open localhost on port three thousand. Use the language menu to switch between English and Russian.
+
+00:00:23.418 --> 00:00:29.188
+Choose Paste code and paste a small test. This one adds two prices and checks the total.
+
+00:00:30.028 --> 00:00:37.035
+You can also select a Python file, or a zip archive. Static analysis reads the code without running it.
+
+00:00:37.875 --> 00:00:44.499
+Click Run analysis. The summary counts parsed files, test candidates, and locations worth reviewing.
+
+00:00:45.789 --> 00:00:51.537
+Scroll down to the finding. Fixed time delay points to the one second sleep on line five.
+
+00:00:52.377 --> 00:00:59.299
+The rule flags a risk. It can't tell us whether the test has ever failed. Expand the suggested experiments.
+
+00:01:00.589 --> 00:01:08.279
+Here the prices are already available. Remove the unnecessary wait, and notice that the previous result is now stale.
+
+00:01:09.119 --> 00:01:15.999
+Run the analysis again. The delay finding is gone. This only covers the patterns the analyzer knows.
+
+00:01:17.289 --> 00:01:26.600
+For runtime evidence, use the recorder on trusted tests. This separate receipt test simulates a failure followed by a successful retry.
+
+00:01:27.440 --> 00:01:34.810
+Export the events as a JSON lines file. Use the same database and repository name in both commands.
+
+00:01:36.100 --> 00:01:41.059
+Back in the dashboard, scroll to Observed behavior and choose the exported file.
+
+00:01:41.899 --> 00:01:47.029
+Six events were added. Each attempt recorded setup, the test call, and teardown.
+
+00:01:47.869 --> 00:01:53.661
+Select Pass on retry. Other monitors need more evidence before they can report a pattern.
+
+00:01:54.951 --> 00:02:02.150
+The first attempt failed. The second passed. Both belong to one invocation, so they aren't independent runs.
+
+00:02:03.440 --> 00:02:09.871
+Look at the first and final failure rates. Here they differ because the only test recovered on retry.
+
+00:02:10.711 --> 00:02:19.809
+Expand the daily trend. A single run can't establish a long term failure rate. Collect comparable runs before changing your policy.
+
+00:02:20.649 --> 00:02:26.462
+Start with a finding, check the recorded attempts, and verify your fix by running the test again.

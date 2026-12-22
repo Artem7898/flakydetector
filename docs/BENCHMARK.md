@@ -60,7 +60,7 @@ The report records the training threshold and the set of export thresholds.
 
 `FEATURE_NAMES`, semantic schema version and its hash identify the same 42 dimensions in training and serving. Vectors contain source/log counts, confidences, categories, ratios and **used** fixture features. There is no traceback keyword appended as a target-leaking feature. Training currently uses static source evidence only; logging-derived feature dimensions are zero when no log evidence is supplied, just as in the API.
 
-`train_model.py` refuses to run without a reviewed dataset and explicit validation/test repository lists. It rejects incomplete source/fixture analysis, duplicates, monoclass splits and detected template leakage. It compares the default CLI high/critical-severity rule decision, depth-3 decision-tree tabular baseline, constant prevalence baseline and CatBoost. CatBoost keeps early stopping and seed 42. Install the ML extra before training. The repository ships no production dataset or model.
+`train_model.py` refuses to run without a reviewed dataset and explicit validation/test repository lists. It rejects incomplete source/fixture analysis, duplicates, monoclass splits and detected template leakage. It compares a high/critical-severity rule baseline (pattern confidence at least 0.5), depth-3 decision-tree tabular baseline, constant prevalence baseline and CatBoost. CatBoost keeps early stopping and seed 42. Install the ML extra before training. The repository ships no production dataset or model.
 
 ```bash
 uv run --frozen python scripts/train_model.py --dataset data/reviewed.jsonl --min-runs 5 \
@@ -70,7 +70,7 @@ uv run --frozen python scripts/train_model.py --dataset data/reviewed.jsonl --mi
 
 ## Required reporting
 
-The report records dataset hash, schema hash, split identities, seed, ROC-AUC, average precision, precision/recall at the frozen default 0.7 CI threshold, false-positive rate, uncalibrated Brier score, descriptive reliability bins, all-observed-passed-suite false positives, recall by reviewed cause, baseline results and accepted/submitted analysis coverage. An unresolvable record aborts the benchmark to prevent silent selection bias.
+The report records dataset hash, schema hash, split identities, seed, ROC-AUC, average precision, precision/recall at the fixed evaluation threshold of 0.7, false-positive rate, uncalibrated Brier score, descriptive reliability bins, all-observed-passed-suite false positives, recall by reviewed cause, baseline results and accepted/submitted analysis coverage. An unresolvable record aborts the benchmark to prevent silent selection bias.
 
 Real-world release review additionally needs externally validated stable-suite membership, calibration analysis and repository-level confidence intervals and repeated holdouts at realistic prevalence. Sample confidence is not established by a handful of synthetic examples. The original training script exposes raw scores with `calibrated_probability=null`. The separate [reviewed calibration path](EVALUATION.md) requires a frozen development population, a distinct calibration split, a later holdout and explicit approval.
 

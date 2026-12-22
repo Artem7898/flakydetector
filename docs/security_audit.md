@@ -1,6 +1,11 @@
 # Security audit and dependency refresh
 
-**Audit date:** 9 December 2026.
+**Audit date** — 9 December 2026.
+
+This is a historical record. The versions, counts and matrix below refer to that audit.
+The current [upgrade guide](MIGRATION_0.3.0.md) covers Vite 8. The current runtime
+matrix uses Python 3.12 and 3.13 with pytest 9.0.3, 9.1.0 and 9.2.0 (six combinations).
+See [delivery verification](DELIVERY.md) for the optional signed build rehearsal.
 
 The audit covered the HTTP application and its authorization boundaries, source and event handling, offline integrations, Python and Node dependency locks, Git history, the release builder, GitHub Actions and the Docker configuration. Verification combined manual review, package registry advisories, static checks and regression tests.
 
@@ -25,7 +30,7 @@ The audit covered the HTTP application and its authorization boundaries, source 
 
 Key resolved versions include Axios **1.22.0**, Vite **7.3.8**, esbuild **0.28.2**, FastAPI **0.166.0**, Starlette **1.10.0**, aiohttp **3.14.5**, certifi **2026.11.20**, protobuf **7.36.2** and urllib3 **2.8.0**. The Read the Docs requirements export carries the updated hashes. On the supported Node 22 line, use **22.12 or later** for Vite 7.
 
-The separate runtime matrix now tests pytest **9.0.3** and **9.1.0**. PyPI listed the two older test pins as affected, with 9.0.3 as the first fixed version. [pytest advisory](https://github.com/advisories/GHSA-6w46-j5rx-g56g)
+At the time, the separate runtime matrix tested pytest **9.0.3** and **9.1.0**. PyPI listed the two older test pins as affected, with 9.0.3 as the first fixed version. [pytest advisory](https://github.com/advisories/GHSA-6w46-j5rx-g56g)
 
 The remaining Python advisories concern the optional **ChromaDB 1.5.9** dependency. PyPI did not list fixed versions at audit time. The advisories concern Chroma server interfaces. FlakyDetector's offline RAG adapter uses a local persistent client, and the shared RAG HTTP route is disabled. Omit the `rag` extra if unused, and keep Chroma server endpoints out of shared deployments until a patched version is available. [CVE-2026-45829](https://github.com/advisories/GHSA-f4j7-r4q5-qw2c) · [CVE-2026-45830](https://github.com/advisories/GHSA-2wm9-hf6c-p5cr) · [CVE-2026-45831](https://github.com/advisories/GHSA-xph7-9rjv-w5fr) · [CVE-2026-45833](https://github.com/advisories/GHSA-36p7-vc44-83pf)
 
@@ -38,7 +43,7 @@ The remaining Python advisories concern the optional **ChromaDB 1.5.9** dependen
 - Use operator-controlled retention for SQLite and governance audit records. The event page budget applies to execution events. Size limits and child process isolation still rely on ingress and infrastructure controls for shared workloads.
 - Advisory databases only cover published findings at scan time. Repeat advisory checks after lock updates and image scans after refreshing base digests. The audit did not include live external-provider tests or a hosted penetration test.
 
-To reproduce the lock and frontend checks from the repository root:
+The following commands reproduce the lock and frontend checks from the repository root.
 
 ```bash
 uv sync --locked --extra api --extra dev --extra ml --extra github --extra docs

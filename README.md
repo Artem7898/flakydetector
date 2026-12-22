@@ -6,14 +6,19 @@ outcomes separately and review retries, shared state and changes over time.
 **0.3.0 candidate** · Artem Alimpiev · [Русская версия](README.RUS.md) ·
 [Upgrade guide](docs/MIGRATION_0.3.0.md) · [Contribute](CONTRIBUTING.md)
 
+[Quick start](#run-locally) · [Dashboard walkthrough](docs/GUIDE.md) ·
+[Current review](docs/REVIEW.md) · [Documentation in the repository](docs/index.md)
+
+**Read the Docs** · [English](https://flakydetector.readthedocs.io/en/latest/) ·
+[Русский](https://flakydetector.readthedocs.io/en/latest/ru/)
+
 [English Wiki](https://github.com/Artem7898/flakydetector/wiki) ·
-[Документация на русском](https://github.com/Artem7898/flakydetector/wiki/RU-Home) ·
-[Read the Docs](https://flakydetector.readthedocs.io/en/latest/) ·
+[Русская Wiki](https://github.com/Artem7898/flakydetector/wiki/RU-Home) ·
 [GitHub releases](https://github.com/Artem7898/flakydetector/releases)
 
-FlakyDetector keeps three things separate: **static risks**, **observed execution behavior**,
-and **unverified explanations**. A network pattern is not proof of a network call at runtime;
-pass-on-retry is not proof of its cause. `no_known_risk` does not mean stable.
+A static risk points to code worth checking. Recorded attempts tell you what happened.
+A proposed explanation still needs verification. A successful retry alone cannot
+establish the cause, and `no_known_risk` does not guarantee stability.
 
 ## What is included
 
@@ -43,13 +48,15 @@ accuracy estimate ships with the project.
 
 ## Dashboard
 
-[![Static risk review in the English dashboard](assets/dashboard.png)](https://youtu.be/xh7w1dCKVEU)
+[![Static risk review in the English dashboard](assets/dashboard.png)](docs/GUIDE.md)
 
 Choose English or Russian and a light or dark theme in the header. By default the
 dashboard follows browser preferences. The UI keeps API-provided evidence in its
 original language. Results and the HTTP client load on demand.
 
-[Watch the FlakyDetector demo on YouTube](https://youtu.be/xh7w1dCKVEU)
+[Follow the walkthrough](docs/GUIDE.md) to review a fixed delay, then import
+[the example recording](docs/_static/receipt.jsonl) and compare the two attempts.
+[Earlier demo on YouTube](https://youtu.be/xh7w1dCKVEU) · [Build both documentation languages](docs/readthedocs.md)
 
 [Capabilities and unfinished boundaries](docs/CAPABILITY_MATRIX.md) ·
 [Rule measurements](docs/RULE_METRICS.md) · [Security](SECURITY.md) ·
@@ -77,7 +84,7 @@ npm run dev
 Open `http://127.0.0.1:3000`. API reference is at `http://127.0.0.1:8001/api/docs`.
 If 8001 is in use, set `--port 8012` above and use
 `FLAKY_DEV_API_PORT=8012 npm run dev`. Keep port 3000 free for the UI.
-The UI has a Static analysis and a Runtime evidence section, **not an account-management admin**.
+Use the analysis panel for source and the **Observed behavior** panel for recorded events.
 No model, cloud service or runtime history is needed for static scanning.
 A minimal server installation is `uv sync --locked --extra api`.
 
@@ -169,7 +176,7 @@ The web analyzer never executes uploaded tests or pytest collection.
 
 ```bash
 uv run --frozen pytest tests/unit --flaky-trail \
-  --flaky-trail-db /tmp/flaky-events.db \
+  --flaky-trail-db=/tmp/flaky-events.db \
   --flaky-trail-repo owner/project --flaky-trail-workspace local \
   --flaky-trail-env controlled-services-v1 \
   --flaky-trail-image runner-image-v1 --flaky-trail-seed-id fixed-seeds-v1
@@ -253,13 +260,12 @@ They cannot estimate production precision or recall. Retries can be correlated.
 Context recording cannot establish independence or causation. The project ships
 no calibrated probability model. [Training](docs/BENCHMARK.md) requires freshly
 recorded provenance v4 to separate seeds, images and experiment conditions.
-See [architecture](docs/architecture.txt) and
-[the baseline audit](docs/AUDIT.md).
+See [architecture](docs/architecture.txt), the [current review](docs/REVIEW.md) and
+the [historical audit](docs/AUDIT.md).
 
 ## Verify the candidate
 
-Use the same source ZIP for both Python jobs. CI verifies local documentation
-links, applies coverage gates, records lockfile changes and generates two
+Use the same source ZIP for both Python jobs. CI builds English and Russian documentation, verifies local links, applies coverage gates, records lockfile changes and generates two
 CycloneDX inventories. A local HTTPS proxy can use the
 [optional build CA mount](docs/MIGRATION_0.3.0.md).
 

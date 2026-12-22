@@ -30,8 +30,8 @@ def docnames() -> set[str]:
     }
 
 
-def toc_entries() -> list[str]:
-    blocks = re.findall("```\\{toctree\\}\\n(.*?)```", (DOCS / "index.md").read_text(), re.S)
+def toc_entries(directory: Path = DOCS) -> list[str]:
+    blocks = re.findall("```\\{toctree\\}\\n(.*?)```", (directory / "index.md").read_text(), re.S)
     return [
         line.strip()
         for block in blocks
@@ -70,6 +70,48 @@ class DocumentationConfigTests(unittest.TestCase):
         entries = toc_entries()
         self.assertEqual(len(entries), len(set(entries)))
         self.assertNotIn("index", entries)
+
+    def test_russian_navigation_matches_english_and_all_source_pages(self) -> None:
+        russian = DOCS / "ru"
+        entries = toc_entries(russian)
+        translations = {
+            "IMPLEMENTATION_STATUS": "IMPLEMENTATION_STATUS.RU",
+            "REMEDIATION": "REMEDIATION.RU",
+            "research_paper.EN": "research_paper.RU",
+        }
+        self.assertEqual(entries, [translations.get(key, key) for key in toc_entries()])
+        pages = {
+            path.relative_to(russian).with_suffix("").as_posix()
+            for path in russian.rglob("*")
+            if path.suffix in {".md", ".txt"} and "_build" not in path.parts
+        }
+        self.assertEqual(pages, {"index", *entries})
+        self.assertEqual(runpy.run_path(str(russian / "conf.py"))["language"], "ru")
+        self.assertIn("{{ release }}", (russian / "index.md").read_text())
+
+    def test_docs_gate_and_hosted_job_build_the_same_second_language(self) -> None:
+        hosted = (ROOT / ".readthedocs.yaml").read_text()
+        self.assertIn("post_build:", hosted)
+        self.assertIn('docs/ru "$READTHEDOCS_OUTPUT/html/ru"', hosted)
+        local = (ROOT / "scripts/verify_release.py").read_text()
+        self.assertLess(local.index('"documentation-ru"'), local.index('"documentation-links"'))
+        self.assertIn('"docs/_build/html/ru"', local)
+
+    def test_video_captions_and_example_share_the_same_assets(self) -> None:
+        assets = DOCS / "_static"
+        for name in ("guide.en.vtt", "guide.ru.vtt", "receipt.jsonl"):
+            self.assertTrue((assets / name).is_file())
+            for folder in (DOCS, DOCS / "ru"):
+                self.assertIn(f"_static/{name}", (folder / "GUIDE.md").read_text())
+        times = []
+        for lang in ("en", "ru"):
+            vtt = (assets / f"guide.{lang}.vtt").read_text()
+            self.assertTrue(vtt.startswith("WEBVTT"))
+            cues = [line for line in vtt.splitlines() if " --> " in line]
+            self.assertTrue(cues)
+            self.assertEqual(sorted(cues), cues)
+            times.append(cues)
+        self.assertEqual(*times)
 
     def test_log_files_and_requirements_are_not_pages(self) -> None:
         self.assertFalse(any("verification/" in name for name in docnames()))

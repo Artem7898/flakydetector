@@ -3,8 +3,9 @@
 | Evidence | What it supports | What it does not support |
 |---|---|---|
 | AST pattern | A source-level risk worth checking | Observed nondeterminism or causal diagnosis |
-| Repeated comparable outcomes | An intermittently-failing observation | Independence of attempts or known root cause |
+| Mixed outcomes in comparable runs | An intermittently-failing observation | Independence of attempts or known root cause |
 | Rule risk index | Consistent triage across transports | Failure probability |
 | CatBoost raw score | A prediction under its versioned feature schema | Calibrated probability without a separate calibration study |
 | LLM explanation | An advisory hypothesis tied to supplied evidence IDs | Verified fix or independent label |
-| RAG cosine distance | Distance under the pinned embedding/index setup | Percentage match or diagnostic confidence |
+| Legacy RAG cosine distance | Distance under the pinned embedding/index setup | Percentage match or diagnostic confidence |
+| [Curated case search](EVALUATION.md) | TF-IDF cosine similarity of symptom character trigrams within a workspace and repository | A verified fix for the new incident |

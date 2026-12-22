@@ -52,3 +52,18 @@ def test_branch_coverage_gate(tmp_path, overall, one, expected):
     path.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="Branch"):
         check(path)
+
+
+def test_language_switch_must_return_to_its_original_page(tmp_path):
+    check = runpy.run_path(str(SCRIPTS / "check_docs_links.py"))["translation_errors"]
+    assert check(tmp_path) == ["Missing the Russian documentation build"]
+    (tmp_path / "ru").mkdir()
+    en = tmp_path / "index.html"
+    ru = tmp_path / "ru" / "index.html"
+    en.write_text('<html lang="en"><a href="ru/index.html" hreflang="ru">Русский</a></html>')
+    ru.write_text('<html lang="ru"><a href="../index.html" hreflang="en">English</a></html>')
+    assert check(tmp_path) == []
+    en.write_text('<html lang="en"><a href="ru/guide.html" hreflang="ru">Русский</a></html>')
+    assert check(tmp_path) == ["Broken language switch for ru/index.html"]
+    ru.write_text('<html lang="ru"><a href="index.html" hreflang="en">English</a></html>')
+    assert check(tmp_path) == ["ru/index.html needs an English counterpart"]

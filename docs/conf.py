@@ -23,6 +23,10 @@ source_suffix = {".md": "markdown", ".txt": "markdown"}
 # not Markdown pages; do not parse them or rewrite their archived contents.
 exclude_patterns = [
     "_build",
+    "_templates",
+    "_static",
+    "ru/**",
+    "*.RU.md",
     "Thumbs.db",
     ".DS_Store",
     "requirements.txt",
@@ -37,3 +41,10 @@ autodoc_member_order = "bysource"
 html_theme = "furo"
 html_title = f"{project} {release}"
 html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
+
+templates_path = ["_templates"]
+html_static_path = ["_static"]
+html_theme_options = {"announcement": "English · Русский"}
+html_additional_pages = dict.fromkeys(
+    ("IMPLEMENTATION_STATUS.RU", "REMEDIATION.RU", "research_paper.RU"), "legacy-language.html"
+)

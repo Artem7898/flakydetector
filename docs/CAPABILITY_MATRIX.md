@@ -9,7 +9,7 @@ cannot certify independent precision, calibrated confidence or production isolat
 | 002 security profile | Local/shared validation, scoped tokens, source grants, workspace authorization | One workspace per shared instance; no user-account admin/OIDC service |
 | 003 privacy | Source-free defaults, redaction hooks, safe errors, confirmed expiring source exports | Best-effort secrets; exported files cannot be remotely erased |
 | 004 process/input | Killable resource-limited Linux child; bounded ZIP/path validation | Not a full FS/network sandbox; hardened container/ingress acceptance remains |
-| 005 Finding IR | Stable IDs, 24 built-in rule IDs, evidence/limitations, fixture associations | Arbitrary rename/refactor identity not guaranteed |
+| 005 Finding IR | Stable IDs, 24 built-in Python rule IDs, evidence/limitations, fixture associations | Arbitrary rename/refactor identity not guaranteed |
 | 006 SARIF | Source-free 2.1.0 emitter and mandatory CI validation against the SHA-256-pinned OASIS Errata 01 schema | Actual GitHub ingestion remains a separate acceptance check |
 | 007 baseline | Trusted revision/scope, new/worsened/existing/resolved/inconclusive policy | Static waiver governance and automated long-lived baseline review are separate |
 | 008 consumer Action | Trusted analyzer isolation, trusted-base scan, summary/annotations/artifact/upload | Live consumer/fork/private-repository runs; no automatic PR-comment lifecycle |
@@ -22,15 +22,16 @@ cannot certify independent precision, calibrated confidence or production isolat
 | 015 impact | Fixture reverse dependencies, changed tests, conservative full fallback | Never permission to silently skip the runtime regression suite |
 | 016 UX | Static Finding and Runtime views, reasons, source rights, exact content matching | Playwright smoke covers selected flows. Screen reader testing remains separate |
 | 017 metrics/SLO | Explicit populations/nulls, lifecycle medians/debt, UTC daily, bounded change hints | UTC daily rollups and run filters available. Full replay limited to 10,000 events or 4 MB |
-| 018 corpus | Source/review/split validation and labeled synthetic regression examples | No independent reviewed production corpus, confidence intervals or new calibration |
+| 018 corpus | Source/review/split validation and labeled synthetic regression examples | Independent production results, confidence intervals and approved calibration require reviewed data |
 | 019 triage | Claim-level evidence/quotes/counterevidence/abstention, explicit provider calls | Quote presence is not semantic entailment; live-provider evaluation not certified |
 
 ## Optional workflows
 
 | Workflow | Available | Evidence still required |
 |---|---|---|
-| [CI history](CI_HISTORY.md) | Job inventory, gaps, separate changed-test trials and JUnit finals | Producer artifacts from a trusted workflow and live GitLab acceptance |
+| [CI history](CI_HISTORY.md) | Job inventory, gaps, separate changed-test trials and final JUnit results | Producer artifacts from a trusted workflow and live GitLab acceptance |
 | [Retry costs](OPERATIONS.md) | Per-invocation projection, first and final outcomes, controlled automatic waiver | Independent pilot, false-waiver budget and trusted producer |
+| [JavaScript and TypeScript](OPERATIONS.md) | Separate Node CLI with four callback rules and source-free SARIF | Direct calls only. The Python API does not accept JS/TS uploads |
 | [Delivery](DELIVERY.md) | Explicit Jira and Slack queue, trusted-main build attestation workflow | Approved service routes and a verified main-branch bundle |
 | [Evaluation](EVALUATION.md) | Separate calibration and holdout, paired repair verification and scoped retrieval | Independent reviews and a real multi-project holdout |
 

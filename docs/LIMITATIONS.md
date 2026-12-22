@@ -6,7 +6,7 @@ Static analysis intentionally does not execute source or pytest collection. Supp
 
 Supported fixture scope: local and ancestor `conftest.py` definitions; direct class fixtures; bare/aliased `pytest.fixture` and `pytest_asyncio.fixture`; `name`, literal `scope`, `autouse`, direct dependencies, function `usefixtures`, direct parametrization and overriding a fixture while requesting its predecessor. Cycles, unresolved fixtures and dynamic scope produce diagnostics. Mutable literal/factory returns and yields are detected; `yield` alone is neither a risk nor a guarantee of cleanup.
 
-Unsupported or incomplete cases:
+## Unsupported or incomplete cases
 
 - Dynamic decorators/imports, star imports, descriptor-based calls, arbitrary higher-order aliases, inheritance-driven test/fixture collection, class/module `pytestmark`, plugin-created fixtures and `request.getfixturevalue`. Function/class discovery is a static approximation, not runtime coverage.
 - Cross-module helper call graphs, monkeypatching propagated through fixtures, arbitrary object methods such as a dynamically created HTTP client, `pytest-mock` plugin semantics, exception-sensitive mock/resource lifetime, and returned local variables whose mutability needs data-flow analysis. Unattributed local helper findings are retained as inconclusive. Known unresolved fixture requests remain visible.
@@ -28,3 +28,13 @@ Unsupported or incomplete cases:
 - Target-level normalized-AST clone checks may conservatively reject structurally similar tests. They are not a complete semantic clone detector for transitive fixtures/helpers or every alternative implementation.
 - Context fingerprints are versioned and hash settings rather than storing arbitrary raw options. They do not capture all external state. Legacy rows without the new provenance cannot be upgraded by inference.
 - The workspace exposes real static counts. Repository history, causal diagnosis, real-world recall/precision and calibrated probability are not fabricated when their data/providers are absent.
+
+## What has changed since this snapshot
+
+The current Linux HTTP analyzer and isolated CLI use a supervised, resource-limited
+child process that can be terminated on timeout. Separate deployments and ingress
+limits still matter. See [architecture](architecture.txt).
+For current Python and JavaScript coverage, consult the [rule catalog](RULES.md).
+The [CI importer](CI_HISTORY.md) distinguishes trusted phase events from final JUnit
+outcomes. [Calibration and retrieval](EVALUATION.md) have separate review paths.
+Their availability does not establish production quality.

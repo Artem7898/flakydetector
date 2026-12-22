@@ -18,12 +18,17 @@ operator access is convenient, but source return is still disabled unless explic
 | GET /monitors | events:read | Observations and attempts for repo, optionally filtered by run_id. A history over 10,000 events or 4 MB of stored JSON returns 413. |
 | GET /stats/{repo} | events:read | Nullable metrics and exploratory changes with optional run_id. The same replay limits apply. |
 | GET /rollup | events:read | Repository totals by UTC completion day. Takes repo, optional date cursor and limit. |
+| GET /ranking | events:read | Retry time by test for repo. Optional since (inclusive), before (exclusive) and limit (1–100, default 25). |
 | POST /quarantine | quarantine:write | repo/nodeid/source_hash/owner/issue/reason/ttl_days |
 | GET /quarantine | events:read | Exact entries for repo |
-| POST /quarantine/{id}/renew | quarantine:write | expected_version, reason, ttl_days |
-| POST /quarantine/{id}/revoke | quarantine:write | expected_version, reason |
-| GET /quarantine/{id}/audit | events:read | versioned actor/entry audit |
+| POST /quarantine/{entry_id}/renew | quarantine:write | expected_version, reason, ttl_days |
+| POST /quarantine/{entry_id}/revoke | quarantine:write | expected_version, reason |
+| GET /quarantine/{entry_id}/audit | events:read | versioned actor/entry audit |
 | POST /lifecycle | lifecycle:write | The server sets the actor for lifecycle and review events. A verified offline review is required for independent precision metrics. |
+
+All three analysis routes accept the query parameter `include_source`, which defaults to false.
+Multipart uploads use the field `file` and accept `use_ml` in the query. The JSON route
+reads `use_ml_classifier` in the request body. Both model options default to false.
 
 `workspace=local` is the query default. HTTP history needs `--evidence-db` or `FLAKY_EVIDENCE_DB`.
 Without a database, history endpoints return 503. Ordinary ingest does not
@@ -61,8 +66,18 @@ These queries see current data. Refresh from the first page after importing olde
 Each day counts event rows and distinct runs with events on that day. Calls include
 every non-expected call phase with outcome passed, failed, error or rerun. Failed calls
 count the last three outcomes. The ratio is null when there are no eligible calls.
-A failed retry followed by success contributes two calls and one failure. First-attempt
-rates and comparisons across runs require [complete replay](MONITORS.md).
+A failed retry followed by success contributes two calls and one failure. The [monitors](MONITORS.md)
+use full replay of the selected events for first-attempt rates and cross-run comparisons.
+
+## Retry ranking
+
+`GET /api/v1/ranking?repo=owner/project` reads the [separate aggregation worker's results](OPERATIONS.md).
+The endpoint never starts the worker. Dates refer to invocation start days in UTC.
+A supplied `since` must precede `before`. The response reports `updated_at`, `pending`,
+job `coverage`, `rows` and `more`. With `status=disabled` or `catching_up` it withholds rows.
+With `status=current` it ranks tests by decreasing `retry_seconds`, putting unknown costs
+last. Rows include first and final failure counts and denominators. The local calculation
+can be up to date even when CI jobs are missing.
 
 ## Analysis response
 
@@ -79,7 +94,11 @@ Snapshots and snippets are disabled by default. Digests identify original source
 it. With permitted redacted viewing, `source_access`, `source_expires_at` and `source_grant` describe
 an expiring projection. A redacted content hash can differ from the original digest.
 
-`risk_detected` is static evidence. Runtime observations come from separate events/monitors.
+`risk_detected` is an analysis verdict. It can reflect rules, attributed log evidence or
+a model prediction. `model_score` is the raw prediction. Only a separately approved
+[calibration](EVALUATION.md) can populate `calibrated_probability` for resolved test
+candidates without log features. Other cases return null for that field.
+Runtime observations come from separate events/monitors.
 The UI never infers an observed flake from a high risk score. Matching static evidence by exact
 source-file hash is a content association. It cannot establish repository identity or causation.
 

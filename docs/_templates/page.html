@@ -1,0 +1,44 @@
+{% extends "!page.html" %}
+{% set pairs = {
+    "research_paper.EN": "research_paper.RU",
+    "IMPLEMENTATION_STATUS": "IMPLEMENTATION_STATUS.RU",
+    "REMEDIATION": "REMEDIATION.RU"
+} %}
+{% set russian = language == "ru" %}
+{% set other = "en" if russian else "ru" %}
+{% set mirror = namespace(name=pagename) %}
+{% for en, ru in pairs.items() %}
+  {% if russian and pagename == ru %}{% set mirror.name = en %}{% endif %}
+  {% if not russian and pagename == en %}{% set mirror.name = ru %}{% endif %}
+{% endfor %}
+{% set sibling = content_root ~ ("../" if russian else "ru/") ~ mirror.name ~ ".html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <link rel="alternate" hreflang="{{ other }}" href="{{ sibling | e }}">
+{% endblock %}
+
+{% block announcement %}
+  <nav aria-label="{{ 'Язык документации' if russian else 'Documentation language' }}">
+    {% if russian %}
+      <a lang="en" hreflang="en" href="{{ sibling | e }}">English</a>
+      <span aria-hidden="true"> · </span><strong aria-current="page">Русский</strong>
+    {% else %}
+      <strong aria-current="page">English</strong><span aria-hidden="true"> · </span>
+      <a lang="ru" hreflang="ru" href="{{ sibling | e }}">Русский</a>
+    {% endif %}
+  </nav>
+{% endblock %}
+
+{% block content %}
+  {% if pagename == "GUIDE" and local_video | default(false) %}
+    {% set media = "../_static/" if russian else "_static/" %}
+    <video controls playsinline preload="metadata" width="960" style="max-width:100%;height:auto"
+           aria-label="{{ 'Видеогид по FlakyDetector' if russian else 'FlakyDetector walkthrough' }}">
+      <source src="{{ media }}guide.mp4" type="video/mp4">
+      <track kind="subtitles" label="Русский" srclang="ru" src="{{ media }}guide.ru.vtt"{% if russian %} default{% endif %}>
+      <track kind="subtitles" label="English" srclang="en" src="{{ media }}guide.en.vtt">
+    </video>
+  {% endif %}
+  {{ super() }}
+{% endblock %}
