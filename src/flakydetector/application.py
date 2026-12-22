@@ -27,6 +27,7 @@ from flakydetector.models.domain import (
     TestAnalysisResult,
     TestDefinition,
 )
+from flakydetector.rules import CallRule, apply_rules
 from flakydetector.utils.config import Settings
 
 
@@ -93,10 +94,14 @@ class AnalyzeService:
         self,
         settings: Settings | None = None,
         *,
+        custom_rules: Sequence[CallRule] = (),
         classifier: Classifier | None = None,
         model_version: str | None = None,
         degraded_reason: str | None = None,
     ) -> None:
+        self._rules = {rule.id: rule for rule in sorted(custom_rules, key=lambda rule: rule.id)}
+        if len(self._rules) != len(custom_rules):
+            raise ValueError("Duplicate custom rule ID")
         self.settings = settings or Settings()
         self.analyzer = ASTAnalyzer(self.settings.max_file_bytes, self.settings.max_ast_nodes)
         self.classifier = classifier
@@ -113,6 +118,9 @@ class AnalyzeService:
     ) -> AnalysisResponse:
         from flakydetector.security.privacy import safe_path
 
+        if self._rules and use_ml:
+            raise ValueError("Custom rules are outside the ML feature schema")
+        versions = {key: rule.version for key, rule in self._rules.items()}
         for path in sources:
             safe_path(
                 path,
@@ -122,6 +130,11 @@ class AnalyzeService:
         parsed = {
             name: self.analyzer.analyze_source(code, name) for name, code in sorted(sources.items())
         }
+        if self._rules:
+            rules = tuple(self._rules.values())
+            parsed = {
+                name: apply_rules(item, sources[name], rules) for name, item in parsed.items()
+            }
         targets = {
             name: item for name, item in parsed.items() if PurePosixPath(name).name != "conftest.py"
         }
@@ -303,6 +316,7 @@ class AnalyzeService:
         }
         response = AnalysisResponse(
             status=status,
+            custom_rule_versions=versions,
             source_digests={
                 path: hashlib.sha256(code.encode()).hexdigest() for path, code in sources.items()
             },
@@ -312,6 +326,7 @@ class AnalyzeService:
                         "sources": dict(sorted(sources.items())),
                         "log": log_content,
                         "use_ml": use_ml,
+                        **({"custom_rules": versions} if versions else {}),
                     },
                     sort_keys=True,
                     separators=(",", ":"),
@@ -347,4 +362,6 @@ class AnalyzeService:
         )
         from flakydetector.reporting.findings import build_findings
 
-        return response.model_copy(update={"findings": build_findings(response, sources)})
+        return response.model_copy(
+            update={"findings": build_findings(response, sources, self._rules)}
+        )

@@ -206,6 +206,7 @@ class StaticFinding(ValueModel):
 
 
 class AnalysisResponse(ValueModel):
+    custom_rule_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: str = "3.0.0"
     findings: tuple[StaticFinding, ...] = ()
     source_digests: dict[str, str] = Field(default_factory=dict)

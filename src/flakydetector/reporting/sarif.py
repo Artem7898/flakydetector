@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from flakydetector import __version__
 from flakydetector.models.domain import AnalysisResponse
-from flakydetector.reporting.catalog import RULES
+from flakydetector.reporting.catalog import RULES, Rule
 from flakydetector.security.privacy import safe_path
 
 SCHEMA_URI = (
@@ -19,6 +19,11 @@ def to_sarif(
     response: AnalysisResponse, *, category: str = "flakydetector/static"
 ) -> dict[str, Any]:
     catalog = {r.id: r for r in RULES.values()}
+    for item in response.findings:
+        if item.rule_id in response.custom_rule_versions:
+            catalog[item.rule_id] = Rule(
+                item.rule_id, item.title, item.rule_version, item.limitations[0]
+            )
     ids = sorted({f.rule_id for f in response.findings})
     rules: list[dict[str, Any]] = [
         {
@@ -30,7 +35,14 @@ def to_sarif(
                 "text": catalog[id_].limitation
                 + " Review source and reproduce with controlled provenance."
             },
-            "helpUri": "https://flakydetector.readthedocs.io/en/latest/RULES.html#" + id_.lower(),
+            **(
+                {}
+                if id_ in response.custom_rule_versions
+                else {
+                    "helpUri": "https://flakydetector.readthedocs.io/en/latest/RULES.html#"
+                    + id_.lower()
+                }
+            ),
             "properties": {
                 "tags": ["reliability", "test-quality"],
                 "ruleVersion": catalog[id_].version,

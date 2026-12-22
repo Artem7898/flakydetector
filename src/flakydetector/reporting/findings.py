@@ -12,7 +12,7 @@ from typing import cast
 
 from flakydetector.analyzer.syntax import character_column, imports, resolve
 from flakydetector.models.domain import AnalysisResponse, ASTPattern, StaticFinding
-from flakydetector.reporting.catalog import FINGERPRINT_VERSION, RULES
+from flakydetector.reporting.catalog import FINGERPRINT_VERSION, RULES, Rule
 from flakydetector.security.privacy import safe_path
 
 
@@ -88,7 +88,9 @@ class SignatureIndex:
 
 
 def build_findings(
-    response: AnalysisResponse, sources: Mapping[str, str]
+    response: AnalysisResponse,
+    sources: Mapping[str, str],
+    custom_rules: Mapping[str, Rule] | None = None,
 ) -> tuple[StaticFinding, ...]:
     coordinates: dict[str, set[tuple[int, int | None]]] = defaultdict(set)
     grouped: dict[tuple[str, int, int, str, str], list[tuple[ASTPattern, str]]] = defaultdict(list)
@@ -119,6 +121,8 @@ def build_findings(
     for _key, associations in sorted(grouped.items()):
         pattern = associations[0][0]
         rule = RULES.get(pattern.pattern_type)
+        if rule is None and custom_rules:
+            rule = custom_rules.get(pattern.pattern_type)
         if rule is None:
             raise ValueError(f"No versioned rule for {pattern.pattern_type}")
         path = safe_path(pattern.location.file_path)
