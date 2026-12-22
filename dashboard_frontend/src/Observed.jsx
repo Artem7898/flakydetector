@@ -1,9 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {runtimeGet, runtimePost, dailyRollup} from './api.js';
+import RetryCosts from './RetryCosts.jsx';
 import {useLocale} from './locale.js';
 import {runtimeLabel} from './runtime-labels.js';
 import {eventFileError, parseEventBatch} from './uploads.js';
 import {
+  validateRanking,
   validateRollup,
   validateMonitors,
   validateMetrics,
@@ -15,6 +17,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
   const {language, t, metric} = useLocale();
   const label = (code) => runtimeLabel(language, code);
   const [receipt, setReceipt] = useState(null);
+  const [costs, setCosts] = useState(null);
   const [rollup, setRollup] = useState(null);
   const [repo, setRepo] = useState('');
   const [data, setData] = useState(null);
@@ -33,6 +36,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     setQuarantine(null);
     setQuarantineUnavailable(false);
     setRollup(null);
+    setCosts(null);
   }
   function reset() {
     generation.current++;
@@ -66,6 +70,12 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     clearHistory();
     const args = [target, workspace, token, op.abort.signal];
     // The replay limit applies to metrics and monitors, never to the separate quarantine list.
+    // Optional projection has its own status. Older servers serve the original views.
+    runtimeGet('/ranking', ...args)
+      .then(response => { if (current(op)) setCosts(validateRanking(response.data)); })
+      .catch(failure => {
+        if (current(op) && failure.response?.status !== 404) setCosts(false);
+      });
     await Promise.all([loadReplay(op, args, cursor), loadQuarantine(op, args)]);
     if (current(op)) setPending(false);
   }
@@ -291,12 +301,13 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
         </p>
       )}
       {pending && <p role="status">{t('Updating history…')}</p>}
+      {costs === false ? <p role="status">{t('Retry costs unavailable.')}</p> : <RetryCosts report={costs} />}
       {rollup && (
         <section>
           <h3>{t('Daily call outcomes (UTC)')}</h3>
           <p className="notice">
             {t(
-              'This history exceeds the replay limit. Counts include retries and exclude expected outcomes. First-attempt rates and monitors are unavailable.',
+              'This history exceeds the replay limit. Counts include retries and exclude expected outcomes. Full monitor replay is unavailable.',
             )}
           </p>
           <DailyTrend days={rollup.daily} calls />

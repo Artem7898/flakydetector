@@ -64,7 +64,7 @@ def wait_for_ready(
                 timeout=min(10.0, remaining),
             ),
         )
-        if not isinstance(state, dict) or state.get("Running") is not True:
+        if not isinstance(state, dict) or "Running" not in state or state["Running"] is not True:
             raise RuntimeError(f"Container exited before readiness: {state}")
         remaining = deadline - time.monotonic()
         if remaining <= 0:

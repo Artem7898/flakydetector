@@ -11,6 +11,7 @@ import subprocess
 import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from check_release import MANIFEST, read_release, validate_entries
 
@@ -60,14 +61,15 @@ def source_names(root: Path) -> list[str]:
     manifest_path = root / MANIFEST
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise ValueError("Build from a Git checkout or an extracted FlakyDetector source release")
-    manifest = json.loads(manifest_path.read_bytes())
-    if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema_version") != 1
-        or not isinstance(manifest.get("files"), dict)
-    ):
+    manifest: object = json.loads(manifest_path.read_bytes())
+    if not isinstance(manifest, dict):
         raise ValueError("Invalid source release inventory")
-    return list(manifest["files"])
+    # The standard JSON decoder only constructs string object keys.
+    inventory = cast(dict[str, object], manifest)
+    files = inventory.get("files")
+    if inventory.get("schema_version") != 1 or not isinstance(files, dict):
+        raise ValueError("Invalid source release inventory")
+    return list(cast(dict[str, object], files))
 
 
 def source_entries(root: Path) -> list[tuple[str, bytes]]:

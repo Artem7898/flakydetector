@@ -12,7 +12,8 @@ import json
 import urllib.request
 from pathlib import Path
 
-import jsonschema
+from jsonschema import FormatChecker
+from jsonschema.validators import validator_for
 
 from flakydetector.application import AnalyzeService
 from flakydetector.reporting.sarif import to_sarif
@@ -39,9 +40,9 @@ def main() -> None:
     schema = json.loads(raw)
     if schema.get("title") != "Static Analysis Results Format (SARIF) Version 2.1.0 JSON Schema":
         raise SystemExit("Unexpected schema identity")
-    validator_class = jsonschema.validators.validator_for(schema)
+    validator_class = validator_for(schema)
     validator_class.check_schema(schema)
-    validator = validator_class(schema, format_checker=jsonschema.FormatChecker())
+    validator = validator_class(schema, format_checker=FormatChecker())
     cases = {
         "tests/test_unicode_ñ.py": 'import requests\ndef test_payment():\n    requests.get("https://example.invalid")\n',
         "tests/test_clean.py": "def test_ok():\n    assert 1 == 1\n",

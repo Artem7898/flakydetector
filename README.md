@@ -26,6 +26,21 @@ pass-on-retry is not proof of its cause. `no_known_risk` does not mean stable.
 - Killable Linux analysis processes with CPU, address-space, wall-time and output limits.
 - Selective mock/control-flow, HTTP client and resource-lifetime analysis; conservative impact hints.
 
+## Optional workflows
+
+- [CI history](docs/CI_HISTORY.md) collects successful and failing pytest jobs, tracks
+  missing evidence, repeats changed tests within a budget and imports JUnit outcomes.
+- [Retry cost and policy](docs/OPERATIONS.md) covers background aggregation, the
+  dashboard ranking, reviewed automatic exceptions and the JS/TS SARIF adapter.
+- [Delivery](docs/DELIVERY.md) explains how to preview Jira and Slack updates
+  and verify signed build artifacts.
+- [Evaluation](docs/EVALUATION.md) describes independent review, optional calibration,
+  paired checks of reviewed fixes and retrieval from verified cases.
+
+The recorder, PR repeats, automatic exceptions, outbound notifications and signing
+are opt-in. The required suite always runs. No deployment model or independent
+accuracy estimate ships with the project.
+
 ## Dashboard
 
 [![Static risk review in the English dashboard](assets/dashboard.png)](https://youtu.be/xh7w1dCKVEU)

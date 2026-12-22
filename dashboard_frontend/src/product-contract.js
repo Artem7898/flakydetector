@@ -85,3 +85,34 @@ export function validateRollup(value) {
   }
   return value;
 }
+
+const count = value => Number.isSafeInteger(value) && value >= 0;
+export function validateRanking(payload) {
+  const c = payload?.coverage;
+  if (payload?.schema_version !== '1' || !object(c) || !Array.isArray(payload.rows)
+    || !['current', 'catching_up', 'disabled'].includes(payload.status)
+    || !count(payload.pending) || typeof payload.more !== 'boolean'
+    || (payload.status !== 'current' && payload.rows.length)
+    || (payload.status === 'current' && (payload.pending || !timestamp(payload.updated_at)))
+    || typeof c.is_complete !== 'boolean' || typeof c.scan_pending !== 'boolean'
+    || !['runs', 'complete', 'expected', 'partial', 'cancelled', 'unavailable'].every(k => count(c[k]))
+    || c.complete + c.partial + c.cancelled + c.unavailable !== c.expected
+    || c.is_complete !== Boolean(c.expected && c.expected === c.complete && !c.scan_pending)) {
+    throw new Error('Invalid cost report');
+  }
+  for (const row of payload.rows) {
+    if (!object(row) || !text(row.nodeid) || !count(row.runs) || !count(row.affected_runs)
+      || row.affected_runs > row.runs || !(row.retry_seconds === null || (finite(row.retry_seconds) && row.retry_seconds >= 0))
+      || !(row.window_size === null ? row.window_failures === null :
+        count(row.window_size) && row.window_size > 0 && count(row.window_failures) && row.window_failures <= row.window_size)) {
+      throw new Error('Invalid retry cost');
+    }
+    for (const phase of ['first', 'final']) {
+      const observed = row[phase + '_observed'];
+      const failed = row[phase + '_failures'];
+      if (!count(observed) || !count(failed) || failed > observed
+        || row[phase + '_rate'] !== (observed ? failed / observed : null)) throw new Error('Invalid failure rate');
+    }
+  }
+  return payload;
+}

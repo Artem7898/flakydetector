@@ -1,0 +1,46 @@
+name: Advisory changed-test repeats
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    if: vars.FLAKY_EARLY == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: '0.12.18'
+      - run: uv sync --locked --extra api --extra dev --extra github --extra ml --extra docs
+        working-directory: head
+      - name: Compare collected IDs and repeat within budget
+        working-directory: head
+        run: |
+          .venv/bin/python -m flakydetector.ci_integration.early --trusted-ci \
+            --repo "$GITHUB_REPOSITORY" --base ../base --output "$RUNNER_TEMP/early.json" \
+            --max-tests 20 --repeats 3 --seconds 300
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: advisory-repeats-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/early.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -12,6 +12,7 @@ import zipfile
 from importlib.metadata import version
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
 import flakydetector
@@ -51,11 +52,8 @@ def main() -> None:
             timeout=30,
         )
         expected = normalize(json.loads(run.stdout))
-        with TestClient(
-            create_app(),
-            base_url="http://127.0.0.1",
-            client=("127.0.0.1", 50000),
-        ) as client:
+
+        def exercise(client: httpx.Client) -> None:
             assert client.get("/ready").status_code == 200
             responses = [
                 client.post(
@@ -74,6 +72,13 @@ def main() -> None:
                 client.post("/api/v1/analyze", json={"file_content": "def broken(:"}).status_code
                 == 422
             )
+
+        with TestClient(
+            create_app(),
+            base_url="http://127.0.0.1",
+            client=("127.0.0.1", 50000),
+        ) as client:
+            exercise(client)
         path.write_text("def test_ok(): pass\n", encoding="utf-8")
         subprocess.run(
             [

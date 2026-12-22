@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      attest:
+        description: Rehearse signed delivery on the trusted main branch, without a release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,20 +81,24 @@ jobs:
         run: >-
           python candidate/flakydetector-*/scripts/verify_release.py
           artifacts/flakydetector-source.zip --output verification
-          --python ${{ matrix.python }}
+          --python ${{ matrix.python }} --retain-deliverables
       - name: Generate API and dashboard CycloneDX inventories
         run: |
           cd candidate/flakydetector-*/
           uv export --locked --extra api --no-dev --format cyclonedx1.5 > "$GITHUB_WORKSPACE/verification/api.cdx.json"
           cd dashboard_frontend
           npm sbom --package-lock-only --sbom-format cyclonedx > "$GITHUB_WORKSPACE/verification/dashboard.cdx.json"
+      - name: Record checked bytes and inventories
+        run: |
+          cp verification/{api,dashboard}.cdx.json verification/deliverables/
+          python candidate/flakydetector-*/scripts/provenance.py prepare verification/deliverables \
+            --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
       - name: Exercise built UI against an isolated local API
         if: matrix.python == '3.12'
         run: |
           set -euo pipefail
           cd candidate/flakydetector-*/
-          uv sync --locked --extra api --python 3.12
-          uv pip install --python .venv/bin/python playwright==1.62.0
+          uv sync --locked --extra api --extra dev --python 3.12
           .venv/bin/python -m playwright install --with-deps --only-shell chromium
           (cd dashboard_frontend && npm ci --ignore-scripts && npm run build)
           cp -R dashboard_frontend/dist src/flakydetector/dashboard/static
@@ -143,15 +152,90 @@ jobs:
           name: runtime-versions-${{ matrix.python }}-${{ matrix.pytest }}
           path: runtime-environment.txt
 
+  attest:
+    name: Attest checked bytes on trusted main
+    needs: [package, verify-final-zip, runtime-matrix]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.attest &&
+      github.repository == 'Artem7898/flakydetector' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: evidence-3.12
+          path: evidence
+      - id: sign
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: evidence/deliverables/*
+          push-to-registry: false
+      - name: Retain the detached bundle
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: cp "$BUNDLE" evidence/deliverables/attestation.jsonl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: candidate-attestation
+          path: evidence/deliverables/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-attestation:
+    needs: attest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate-attestation
+          path: downloaded
+      - name: Verify each downloaded subject and its signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/provenance.py verify downloaded \
+            --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+
+      - name: Rehearse refusal of damaged or incomplete delivery
+        run: |
+          set -euo pipefail
+          require_refusal() {
+            if python scripts/provenance.py verify "$1" --sha "$2" \
+              --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"; then
+              echo "Invalid delivery passed verification" >&2
+              exit 1
+            fi
+          }
+          require_refusal downloaded 0000000000000000000000000000000000000000
+          cp -r downloaded damaged
+          printf 'altered' >> damaged/flakydetector-source.zip
+          require_refusal damaged "$GITHUB_SHA"
+          mv downloaded/attestation.jsonl "$RUNNER_TEMP/"
+          require_refusal downloaded "$GITHUB_SHA"
+
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [package, verify-final-zip, runtime-matrix]
+    needs: [package, verify-final-zip, runtime-matrix, verify-attestation]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every artifact job to succeed
         env:
+          REQUESTED: ${{ inputs.attest }}
+          ATTESTATION_RESULT: ${{ needs.verify-attestation.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           RUNTIME_RESULT: ${{ needs.runtime-matrix.result }}
           VERIFY_RESULT: ${{ needs.verify-final-zip.result }}
@@ -161,3 +245,6 @@ jobs:
           test "$PACKAGE_RESULT" = success
           test "$VERIFY_RESULT" = success
           test "$RUNTIME_RESULT" = success
+          if [ "$REQUESTED" = true ]; then
+            test "$ATTESTATION_RESULT" = success
+          fi

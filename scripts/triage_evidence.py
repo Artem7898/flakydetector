@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 
+from pydantic import TypeAdapter, ValidationError
+
 from flakydetector.intelligence.triage import propose_triage
 from flakydetector.llm import ProviderConfigurationError, openai_completion
 
@@ -26,10 +28,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.evidence.stat().st_size > 250000:
         parser.error("Evidence input exceeds 250 KB")
-    evidence = json.loads(args.evidence.read_text())
-    if not isinstance(evidence, dict) or not all(
-        (isinstance(k, str) and isinstance(v, str) for k, v in evidence.items())
-    ):
+    try:
+        evidence = TypeAdapter(dict[str, str]).validate_json(
+            args.evidence.read_bytes(), strict=True
+        )
+    except ValidationError:
         parser.error("Evidence must map IDs to text")
     try:
         result = propose_triage(
