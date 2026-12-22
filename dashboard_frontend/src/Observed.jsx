@@ -20,14 +20,16 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
   const [selected, setSelected] = useState(null);
-  const [quarantine, setQuarantine] = useState([]);
+  const [quarantine, setQuarantine] = useState(null);
+  const [quarantineUnavailable, setQuarantineUnavailable] = useState(false);
   const controller = useRef(null);
   const generation = useRef(0);
   function clearHistory() {
     setData(null);
     setStats(null);
     setSelected(null);
-    setQuarantine([]);
+    setQuarantine(null);
+    setQuarantineUnavailable(false);
     setRollup(null);
   }
   function reset() {
@@ -61,20 +63,31 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     const op = begin();
     clearHistory();
     const args = [target, workspace, token, op.abort.signal];
+    // The replay limit applies to metrics and monitors, never to the separate quarantine list.
+    await Promise.all([loadReplay(op, args, cursor), loadQuarantine(op, args)]);
+    if (current(op)) setPending(false);
+  }
+  async function loadQuarantine(op, args) {
+    try {
+      const entries = await runtimeGet('/quarantine', ...args);
+      if (current(op)) setQuarantine(validateQuarantine(entries.data));
+    } catch {
+      if (current(op)) setQuarantineUnavailable(true);
+    }
+  }
+  async function loadReplay(op, args, cursor) {
+    const [target] = args;
     try {
       if (!cursor) {
         try {
-          const [response, entries, metrics] = await Promise.all([
+          const [response, metrics] = await Promise.all([
             runtimeGet('/monitors', ...args),
-            runtimeGet('/quarantine', ...args),
             runtimeGet(`/stats/${encodeURIComponent(target)}`, ...args),
           ]);
           if (!current(op)) return;
           const checked = validateMonitors(response.data);
-          const qs = validateQuarantine(entries.data);
           const ms = validateMetrics(metrics.data);
           setData(checked);
-          setQuarantine(qs);
           setStats(ms);
           return;
         } catch (failure) {
@@ -82,14 +95,12 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
         }
       }
       const response = await dailyRollup(...args, cursor);
-      if (current(op)) setRollup(validateRollup(response.data));
+      if (current(op)) setRollup({...validateRollup(response.data), cursor});
     } catch {
       if (current(op))
         setError(
           'Execution history is unavailable or invalid. Verify repo, workspace and events:read permission. No zero flake rate is inferred.',
         );
-    } finally {
-      if (current(op)) setPending(false);
     }
   }
   async function upload(files) {
@@ -192,7 +203,7 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
         token,
         op.abort.signal,
       );
-      if (current(op)) await load();
+      if (current(op)) await load(repo, rollup?.cursor);
     } catch {
       if (current(op)) setError('Update rejected. Refresh version, permission and expiry. No evidence was changed.');
     } finally {
@@ -292,6 +303,41 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
       )}
       {!pending && !rollup && !data && (
         <p className="notice">{t('No execution history loaded. Runtime reliability is unavailable, not 100%.')}</p>
+      )}
+      {quarantineUnavailable && (
+        <p className="notice warning" role="alert">
+          {t('Quarantine records could not be loaded. Retry loading history.')}
+        </p>
+      )}
+      {quarantine !== null && (
+        <section aria-label={t('Quarantine ownership')}>
+          <h3>{t('Quarantine ownership')}</h3>
+          {quarantine.length ? (
+            quarantine.map((q) => (
+              <article className="notice" key={q.id}>
+                <strong>{q.nodeid}</strong>
+                <p>
+                  {t('Owner')} {q.owner} · {t('expires')} {q.expires_at} ·{' '}
+                  {t(q.revoked_at ? 'REVOKED' : Date.parse(q.expires_at) <= Date.now() ? 'EXPIRED' : 'time-limited')} ·{' '}
+                  {t('version')} {q.version}
+                </p>
+                <p>
+                  {q.issue} · {q.reason}
+                </p>
+                <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'renew')}>
+                  {t('Review and renew…')}
+                </button>
+                {!q.revoked_at && (
+                  <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'revoke')}>
+                    {t('Revoke…')}
+                  </button>
+                )}
+              </article>
+            ))
+          ) : (
+            <p>{t('No recorded quarantine entries.')}</p>
+          )}
+        </section>
       )}
       {data && (
         <>
@@ -414,32 +460,6 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
                 onCreate={quarantineSelected}
               />
             </details>
-          )}
-          <h3>{t('Quarantine ownership')}</h3>
-          {quarantine.length ? (
-            quarantine.map((q) => (
-              <article className="notice" key={q.id}>
-                <strong>{q.nodeid}</strong>
-                <p>
-                  {t('Owner')} {q.owner} · {t('expires')} {q.expires_at} ·{' '}
-                  {t(q.revoked_at ? 'REVOKED' : Date.parse(q.expires_at) <= Date.now() ? 'EXPIRED' : 'time-limited')} ·{' '}
-                  {t('version')} {q.version}
-                </p>
-                <p>
-                  {q.issue} · {q.reason}
-                </p>
-                <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'renew')}>
-                  {t('Review and renew…')}
-                </button>
-                {!q.revoked_at && (
-                  <button className="secondary" disabled={pending} onClick={() => updateQuarantine(q, 'revoke')}>
-                    {t('Revoke…')}
-                  </button>
-                )}
-              </article>
-            ))
-          ) : (
-            <p>{t('No recorded quarantine entries.')}</p>
           )}
           {metrics && (
             <section className="runtime-metrics">

@@ -1,5 +1,6 @@
 // UI text only. Keep recorded facts, filenames, rule IDs and server diagnostics verbatim.
 export const ru = {
+  "Quarantine records could not be loaded. Retry loading history.": "Не удалось загрузить записи карантина. Обновите историю.",
   "Go to results": "К результатам",
   "ANALYSIS WORKSPACE": "РАБОЧАЯ ОБЛАСТЬ",
   "Inspect Python code without running it. A static risk score does not predict a failure rate.": "Проверка кода Python без запуска. Статический индекс риска не предсказывает частоту сбоев.",

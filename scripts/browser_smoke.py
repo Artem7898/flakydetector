@@ -128,6 +128,46 @@ def quarantine_demo(page) -> str:
     return repo
 
 
+def rollup_quarantine_demo(page, url: str, repo: str) -> None:
+    """Force the real replay limit, then manage the existing entry on the older page."""
+    from playwright.sync_api import expect
+
+    template = [json.loads(line) for line in demo_events().splitlines()]
+    token = os.environ.get("FLAKY_SMOKE_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    # Load the ledger without replaying every growing intermediate batch in the UI.
+    for start in range(0, 91, 15):
+        batch = []
+        for day in range(start, min(start + 15, 91)):
+            for run in range(20):
+                for event in template:
+                    row = dict(event, repo=repo, run_id=f"{day}.{run}")
+                    row["event_id"] = f"{repo}:{day}:{run}:{event['sequence']}"
+                    for field in ("started_at", "ended_at"):
+                        stamp = datetime.fromisoformat(event[field]) + timedelta(days=day)
+                        row[field] = stamp.isoformat()
+                    batch.append(row)
+        response = page.request.post(
+            url.rstrip("/") + "/api/v1/events", headers=headers, data={"events": batch}
+        )
+        if response.status != 200 or response.json()["added"] != len(batch):
+            raise AssertionError("Could not seed the isolated 91-day history")
+    page.get_by_role("button", name="Load history", exact=True).click()
+    days = page.locator(".daily-trend tbody tr")
+    entry = page.locator(".observed-panel article.notice")
+    expect(days).to_have_count(90)
+    expect(entry).to_contain_text("issue-B")
+    expect(entry.get_by_role("button", name="Review and renew…")).to_be_enabled()
+    page.get_by_role("button", name="Older days").click()
+    expect(days).to_have_count(1)
+    expect(entry).to_contain_text("test_demo.py::test_B")
+    page.once("dialog", lambda dialog: dialog.accept("Reviewed test_B"))
+    entry.get_by_role("button", name="Revoke…").click()
+    expect(entry).to_contain_text("REVOKED")
+    expect(entry.get_by_role("button", name="Revoke…")).to_have_count(0)
+    expect(days).to_have_count(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8001")
@@ -286,7 +326,11 @@ def main() -> None:
                     page.context.set_offline(True)
                     try:
                         page.get_by_role("button", name="Load history").click()
-                        expect(page.locator(".observed-panel [role=alert]")).to_be_visible()
+                        expect(
+                            page.locator(".observed-panel [role=alert]").filter(
+                                has_text="Execution history is unavailable"
+                            )
+                        ).to_be_visible()
                         expect(metrics).to_have_count(0)
                     finally:
                         page.context.set_offline(False)
@@ -298,8 +342,10 @@ def main() -> None:
                     )
                     expect(metrics.locator("dd").nth(2)).to_have_text("1")
                     checks.append("failed-refresh-and-idempotent-reimport")
-                    quarantine_demo(page)
+                    demo_repo = quarantine_demo(page)
                     checks.append("quarantine-target-and-draft-reset")
+                    rollup_quarantine_demo(page, args.url, demo_repo)
+                    checks.append("rollup-pages-preserve-quarantine-controls")
                 if args.runtime_repo:
                     repo.fill(args.runtime_repo)
                     page.get_by_role("button", name="Load history", exact=True).click()
