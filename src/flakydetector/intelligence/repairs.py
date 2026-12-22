@@ -10,7 +10,8 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import uuid4
@@ -136,7 +137,7 @@ class Comparison(ValueModel):
         ):
             raise ValueError("Recurrence requires independent evidence under the same conditions")
         ends = [t.ended_at for t in self.trials if t.ended_at is not None]
-        if ends and (
+        if (
             len(ends) != len(self.trials)
             or later.started_at is None
             or later.started_at < max(ends)
@@ -186,6 +187,30 @@ class Receipt(ValueModel):
         return self
 
 
+def _written_names(target: ast.expr) -> Iterator[str]:
+    # A write to a member or item can also change the value seen by a check.
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Subscript, ast.Attribute, ast.Starred)):
+        yield from _written_names(target.value)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from _written_names(element)
+
+
+def _bindings(node: ast.stmt | ast.expr) -> Iterator[str]:
+    if isinstance(node, (ast.Assign, ast.Delete)):
+        for target in node.targets:
+            yield from _written_names(target)
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+        yield from _written_names(node.target)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            yield alias.asname or alias.name.split(".")[0]
+
+
 def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
     module = ast.parse(source)
     body = module.body
@@ -203,9 +228,25 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
         body = target.body
     if not isinstance(target, (ast.FunctionDef, ast.AsyncFunctionDef)):
         raise ValueError("Expected an exact test node ID")
-    checks: list[str] = []
+    checks: list[ast.stmt | ast.expr] = []
+    definitions: dict[str, list[ast.stmt | ast.expr]] = defaultdict(list)
     aliases = {**imports(module), **imports(target)}
+    # Include simple aliases of an assertion method or a mutable input.
+    for statement in target.body:
+        if isinstance(statement, ast.Assign) and isinstance(
+            statement.value, (ast.Name, ast.Attribute)
+        ):
+            for lhs in statement.targets:
+                if isinstance(lhs, ast.Name):
+                    aliases.setdefault(lhs.id, resolve(statement.value, aliases))
     for n in ast.walk(target):
+        if not isinstance(n, (ast.stmt, ast.expr)) or n is target:
+            continue
+        for bound in _bindings(n):
+            definitions[bound].append(n)
+            # A write through an alias may affect the original.
+            if bound in aliases:
+                definitions[aliases[bound].partition(".")[0]].append(n)
         if isinstance(n, ast.Call):
             name = resolve(n.func, aliases).split(".")[-1]
             if name in {
@@ -221,7 +262,7 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
             }:
                 raise ValueError("Skip, suppression or retry needs manual remediation")
             if name.startswith("assert") or name in {"fail", "raises", "warns"}:
-                checks.append(ast.dump(n))
+                checks.append(n)
         if isinstance(
             n,
             (
@@ -239,9 +280,24 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
                 ast.Match,
             ),
         ):
-            checks.append(ast.dump(n))
+            checks.append(n)
+
+    # Follow local definitions transitively, including rebinding and aliases.
+    # Protect every potential writer, even when a precise reaching definition
+    # cannot be determined statically. Unrelated setup can still change.
+    protected = set(checks)
+    # Include the values that determine whether a guarded check runs at all.
+    pending = checks.copy()
+    while pending:
+        for use in ast.walk(pending.pop()):
+            if isinstance(use, ast.Name) and isinstance(use.ctx, ast.Load):
+                for writer in definitions.pop(use.id, ()):
+                    if writer not in protected:
+                        protected.add(writer)
+                        pending.append(writer)
+    ordered = sorted((node.lineno, node.col_offset, ast.dump(node)) for node in protected)
     target.body = []
-    return ast.dump(module), checks
+    return ast.dump(module), [dump for _, _, dump in ordered]
 
 
 def checked_diff(before: str, after: str, nodeid: str) -> str:

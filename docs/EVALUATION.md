@@ -76,9 +76,15 @@ python -m "$study" --output observation.jsonl observe --cases one-case.jsonl \
 Each row needs five or more distinct, compatible first attempts, exact source and file
 hashes, a clean revision, the same environment and dates within the window. The CI
 registry maps jobs to canonical workflow IDs. Only jobs marked complete in workflow attempt
-one can contribute. The evaluator reads the stored job status. It does not
-recheck event retention or pending imports. Confirm that `history ... status`
-reports `coverage.is_complete=true` on the same database at export time.
+one can contribute. With `--registry`, use a dedicated database for the study period and context.
+Supply the full export of every registered job in that workspace and repository,
+including neighboring tests, retries and shards. The evaluator checks
+`coverage.is_complete`, retained counts and each event against one read-only
+snapshot. It compares the normal CLI export, which omits tracebacks. Row order
+does not matter. Pending imports, pruned events, missing or duplicated entries
+and changed data stop labeling. Complete the import or rebuild the study database
+from the approved artifacts, then export again. Local runs without a registry
+keep their original checks.
 
 Identical shard duplicates collapse and conflicting outcomes fail.
 Local runs with duplicate IDs fail. Missing first outcomes, skips, retries and excluded
@@ -152,9 +158,16 @@ python -m "$repair" --output proposal.json propose --source "$SOURCE" \
 The local proposal records the original revision, evidence IDs, file hashes and diff
 digest. The AST filter rejects structural edits outside the selected test,
 changes to recognized assertions and control-flow constructs, and common skip
-or retry calls. It does not compare comments or formatting. A reviewer must
-check behavior,
-fixtures, aliases and dependencies for hidden weakening. In a separate disposable
+or retry calls. It also preserves the order and syntax of local assignments
+that feed checks or control whether they run, including chains of assignments.
+For example, replacing `result = read_value()` with `result = 1` is rejected
+even if `assert result == 1` stays intact. This conservative check may reject a
+valid refactor. Dynamic aliases, side effects, fixtures and external helpers
+still require review. Test a deliberately wrong value in a trusted fixture and
+confirm that the reviewed test still fails before approval. Comments and formatting
+are ignored by the AST comparison.
+
+In a separate disposable
 checkout at the base SHA, inspect the patch, run `git apply --check candidate.patch`,
 then apply and commit only the approved change under normal project controls. Compare
 the exact diff digest. Keep artifacts outside the clean checkout. Record both commit
@@ -204,9 +217,17 @@ baseline failures yield `insufficient_evidence` (exit 2).
 Verification requires all non-target regressions to pass and all patched target runs
 to pass, with at least the planned absolute failure-rate reduction. A failed criterion
 yields `rejected` (exit 1). A `verified` receipt (exit 0) covers only this matrix.
-The PR and merge stay manual. If the same reviewed patch fails again, repeat verification
-with a new output and `--recurrence later-patched-trial.json`. Archive the resulting
-`reopened` receipt (exit 1), reopen the linked incident and revoke the card below.
+The PR and merge stay manual.
+
+If the patch fails again, repeat `verify` with the original verified trials, a
+new output and `--recurrence later-patched-trial.json`. The new run must start
+after the matrix finishes, use distinct run and evidence IDs, match the patched
+cell's seed, revision, context and test count, and pass the rest of the suite.
+Untimed legacy trials remain readable for the original verdict. Re-run and review
+the matrix before using automatic revocation. Invalid recurrences produce no receipt.
+Archive a valid `reopened` receipt (exit 1), reopen the linked incident manually
+and revoke the card below. Revocation checks the curated trial evidence, independent
+of argument order. A different run of the same plan cannot revoke that card.
 
 ## Retrieve curated cases in one scope
 
