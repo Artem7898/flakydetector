@@ -20,6 +20,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from flakydetector.utils.config import Settings
 
+_PACKAGE_ROOT = str(Path(__file__).resolve().parents[2])
+
 
 class WorkerFailure(RuntimeError):
     pass
@@ -129,7 +131,6 @@ class ProcessSupervisor:
                 self.active -= 1
 
     async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
-        root = str(Path(__file__).resolve().parents[2])
         bootstrap = "import sys;sys.path.insert(0,sys.argv[1]);from flakydetector.workers.child import main;main()"
         limits = {
             "cpu": self.settings.worker_cpu_seconds,
@@ -157,7 +158,7 @@ class ProcessSupervisor:
             > self.settings.max_unpacked_bytes * 2 + self.settings.max_archive_bytes * 2 + 1000000
         ):
             raise WorkerFailure("Worker input budget exceeded")
-        raw = await self.execute([sys.executable, "-I", "-c", bootstrap, root], data)
+        raw = await self.execute([sys.executable, "-I", "-c", bootstrap, _PACKAGE_ROOT], data)
         try:
             result = TypeAdapter(dict[str, JsonValue]).validate_json(raw, strict=True)
             if result.get("_worker_error"):

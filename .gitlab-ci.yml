@@ -1,0 +1,19 @@
+flakydetector:
+  image: python:3.12-slim
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    - apt-get update && apt-get install --no-install-recommends -y git
+    - python -m pip install uv==0.12.18
+    - uv sync --locked --no-dev
+  script:
+    - >-
+      .venv/bin/flakydetector . --changed-only
+      --base-ref "${CI_MERGE_REQUEST_DIFF_BASE_SHA:?missing merge base}"
+      --isolated --format junit --output static.xml --fail-on none
+  artifacts:
+    when: always
+    reports:
+      junit: static.xml

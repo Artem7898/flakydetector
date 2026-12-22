@@ -340,12 +340,12 @@ def test_scoped_credentials(tmp_path):
     file.write_text(
         json.dumps(
             [
-                dict(
-                    subject="reader",
-                    sha256=hashlib.sha256(b"canary-access").hexdigest(),
-                    workspaces=["one"],
-                    scopes=["findings:read"],
-                ),
+                {
+                    "subject": "reader",
+                    "sha256": hashlib.sha256(b"canary-access").hexdigest(),
+                    "workspaces": ["one"],
+                    "scopes": ["findings:read"],
+                },
             ],
         ),
     )
@@ -640,18 +640,18 @@ def test_quarantine_renew_revoke_does_not_change_evidence(tmp_path):
     ],
 )
 def test_invalid_quarantine_rejected(change):
-    data = dict(
-        workspace="local",
-        repo="a/b",
-        nodeid="test_x.py::test_x",
-        source_hash=HASH,
-        owner="team",
-        issue="issue:1",
-        reason="Investigating test cleanup",
-        approved_by="owner",
-        created_at=NOW,
-        expires_at=NOW + timedelta(days=7),
-    )
+    data = {
+        "workspace": "local",
+        "repo": "a/b",
+        "nodeid": "test_x.py::test_x",
+        "source_hash": HASH,
+        "owner": "team",
+        "issue": "issue:1",
+        "reason": "Investigating test cleanup",
+        "approved_by": "owner",
+        "created_at": NOW,
+        "expires_at": NOW + timedelta(days=7),
+    }
     with pytest.raises(ValidationError):
         QuarantineEntry(**{**data, **change})
 

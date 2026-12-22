@@ -31,6 +31,8 @@ TOP = {
     ".dockerignore",
     ".gitignore",
     ".pre-commit-config.yaml",
+    ".pre-commit-hooks.yaml",
+    ".gitlab-ci.yml",
 }
 TREES = {"src", "tests", "scripts", "docs", ".github"}
 FRONTEND = {"src", "package.json", "package-lock.json", "index.html", "vite.config.js"}
