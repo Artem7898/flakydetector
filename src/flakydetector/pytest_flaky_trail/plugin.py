@@ -334,7 +334,8 @@ def pytest_configure(config: pytest.Config) -> None:
         else os.environ.get("FLAKY_RUN_ID") or str(uuid4())
     )
     config.stash[SESSION_KEY] = session_id
-    ledger_path = Path(str(config.getoption("flaky_trail_db")))
+    # A test can change cwd until teardown, including while call reports are recorded.
+    ledger_path = Path(str(config.getoption("flaky_trail_db"))).resolve()
     if not worker and config.getoption("numprocesses", default=0):
         # Initialize WAL and both schemas before local xdist workers open one file.
         TrailStorage(ledger_path)
