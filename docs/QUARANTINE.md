@@ -40,3 +40,7 @@ A separate quarantine CI lane is an operator workflow, not an automatically inst
 Static baseline, static waiver and runtime quarantine are distinct. Baseline is implemented;
 a standalone expiring static-waiver approval service is not included. Quarantine and lifecycle
 audit retention is separate from execution-event pruning and needs an operator policy.
+
+## Optional CI exceptions
+
+See [controlled quarantine](OPERATIONS.md) for recommendations, separate approvals, audit, rollback and the additional recovered-assertion constraint. Manual approvals keep their original behavior.

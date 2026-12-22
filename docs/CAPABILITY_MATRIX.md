@@ -25,6 +25,15 @@ cannot certify independent precision, calibrated confidence or production isolat
 | 018 corpus | Source/review/split validation and labeled synthetic regression examples | No independent reviewed production corpus, confidence intervals or new calibration |
 | 019 triage | Claim-level evidence/quotes/counterevidence/abstention, explicit provider calls | Quote presence is not semantic entailment; live-provider evaluation not certified |
 
+## Optional workflows
+
+| Workflow | Available | Evidence still required |
+|---|---|---|
+| [CI history](CI_HISTORY.md) | Job inventory, gaps, separate changed-test trials and JUnit finals | Producer artifacts from a trusted workflow and live GitLab acceptance |
+| [Retry costs](OPERATIONS.md) | Per-invocation projection, first and final outcomes, controlled automatic waiver | Independent pilot, false-waiver budget and trusted producer |
+| [Delivery](DELIVERY.md) | Explicit Jira and Slack queue, trusted-main build attestation workflow | Approved service routes and a verified main-branch bundle |
+| [Evaluation](EVALUATION.md) | Separate calibration and holdout, paired repair verification and scoped retrieval | Independent reviews and a real multi-project holdout |
+
 ## External validation
 
 PyPI publication, remote deployment, live GitHub Code Scanning ingestion, historical-data relabeling,

@@ -8,6 +8,21 @@ accuracy benchmark or a guarantee that every release gate has passed.
 See the [upgrade guide](docs/MIGRATION_0.3.0.md) before reusing baselines, policy
 reports or training data. No release or tag has been published for this candidate.
 
+### Opt-in modernization
+
+- Type-check all shipped scripts. Retain the verified ZIP, wheel and sdist.
+  Add a trusted-main attestation rehearsal and detached verification.
+- Import GitHub Actions job evidence with completeness tracking. Add advisory
+  changed-test repeats and a separate final-outcome JUnit import for GitLab and other CI.
+- Compute retry costs and first/final outcomes in a resumable SQLite projection,
+  available via CLI, a read-only ranking endpoint and the English/Russian dashboard.
+- Add recommendation-only quarantine review and separately enabled expiring
+  exceptions for recovered assertions. Queue Jira and Slack notifications explicitly.
+- Add a first-party unreviewed pilot, independent review and holdout tooling,
+  paired CI verification and a scoped verified-case index. No model is bundled.
+- Add a separate source-free SARIF adapter for explicit JS and TS test paths.
+  Existing Python baselines, manual quarantine and required test jobs are preserved.
+
 ### Breaking changes and migration
 
 - Recreate reviewed baselines from their trusted revision. Fingerprint 2 replaces
