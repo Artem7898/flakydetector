@@ -67,6 +67,11 @@ export function validateAnalysis(value) {
       || !string(value.workspace) || !nullableString(value.source_grant) || !nullableString(value.source_expires_at)) {
     throw new Error('Invalid evidence/security contract.');
   }
+  for (const key of ['tests_with_static_risk', 'tests_with_model_risk']) {
+    if (key in value && (!integer(value[key]) || value[key] > value.test_candidates)) {
+      throw new Error('Invalid candidate count.');
+    }
+  }
   if (value.files_selected !== value.files_parsed + value.files_rejected
       || value.total_files_analyzed !== value.files_parsed
       || value.total_patterns_found !== value.evidence_links

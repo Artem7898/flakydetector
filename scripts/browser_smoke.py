@@ -10,8 +10,56 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+
+
+def demo_events() -> bytes:
+    """Two synthetic attempts, one failed then one passed, in the same invocation."""
+    rows = []
+    for attempt in (1, 2):
+        for position, phase in enumerate(("setup", "call", "teardown")):
+            failed = attempt == 1 and phase == "call"
+            sequence = (attempt - 1) * 3 + position
+            start = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=sequence)
+            event = {
+                "event_id": f"browser-demo:{sequence}",
+                "workspace": "local",
+                "repo": "demo/dashboard",
+                "run_id": "browser-demo",
+                "invocation_id": "demo-invocation",
+                "nodeid": "test_demo.py::test_wait",
+                "attempt": attempt,
+                "phase": phase,
+                "sequence": sequence,
+                "outcome": "failed" if failed else "passed",
+                "failure_kind": "assertion" if failed else "unknown",
+                "started_at": start.isoformat(),
+                "ended_at": (start + timedelta(milliseconds=100)).isoformat(),
+                "duration": 0.1,
+                "provenance": {
+                    "source_hash": "a" * 64,
+                    "environment_hash": "b" * 64,
+                    "revision": "c" * 40,
+                    "dirty": False,
+                    "recorded_context_complete": True,
+                    "components": dict.fromkeys(
+                        (
+                            "python",
+                            "dependencies",
+                            "config",
+                            "collection",
+                            "external_state",
+                            "seed",
+                            "image",
+                        ),
+                        "demo",
+                    ),
+                },
+            }
+            rows.append(json.dumps(event))
+    return "\n".join(rows).encode()
 
 
 def main() -> None:
@@ -27,7 +75,14 @@ def main() -> None:
         "--runtime-repo",
         help="Repository already present in the configured event store",
     )
+    parser.add_argument(
+        "--runtime-demo",
+        action="store_true",
+        help="Write six synthetic events into an isolated local test database and verify metrics.",
+    )
     args = parser.parse_args()
+    if args.runtime_demo and args.runtime_repo:
+        parser.error("Choose --runtime-demo or --runtime-repo")
     if urlparse(args.url).hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit("Use a local test instance; this smoke submits sample source code.")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -43,11 +98,21 @@ def main() -> None:
         with sync_playwright() as manager:
             browser = manager.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                page = browser.new_page(
+                    viewport={"width": 1440, "height": 1000}, locale="en-US", color_scheme="light"
+                )
+
+                def check_reflow() -> None:
+                    page.set_viewport_size({"width": 320, "height": 800})
+                    if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+                        raise AssertionError("Horizontal page overflow at 320 CSS pixels")
+                    page.set_viewport_size({"width": 1440, "height": 1000})
+
                 page.on("pageerror", lambda error: browser_errors.append(str(error)))
                 report["status"] = "failed"
                 page.goto(args.url, wait_until="networkidle")
                 if os.environ.get("FLAKY_SMOKE_TOKEN"):
+                    page.locator(".credentials summary").click()
                     page.get_by_label("API access token").fill(os.environ["FLAKY_SMOKE_TOKEN"])
                 if args.source_view:
                     page.get_by_role(
@@ -55,10 +120,24 @@ def main() -> None:
                     ).check()
                 source = page.get_by_role("textbox", name="Python test source")
                 source.fill("import time\ndef test_wait():\n    time.sleep(1)\n")
-                page.get_by_role("button", name="Run analysis", exact=True).click()
+                run = page.get_by_role("button", name="Run analysis", exact=True)
+                run.focus()
+                page.keyboard.press("Enter")
                 expect(page.get_by_role("heading", name="Evidence, not a guess")).to_be_visible()
                 expect(page.get_by_text("Risk detected", exact=True)).to_be_visible()
                 checks.append("real-api-analysis")
+                language = page.get_by_role("combobox", name="Language")
+                language.select_option("ru")
+                expect(page.locator("html")).to_have_attribute("lang", "ru")
+                expect(page.get_by_role("heading", name="Основания для оценки")).to_be_visible()
+                page.get_by_role("button", name="Тёмная тема").click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+                check_reflow()
+                page.get_by_role("combobox", name="Язык").select_option("en")
+                page.get_by_role("button", name="Dark mode").click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+                expect(source).to_have_value("import time\ndef test_wait():\n    time.sleep(1)\n")
+                checks.append("keyboard-language-theme-reflow")
                 page.get_by_text("Open captured source", exact=False).first.click()
                 if args.source_view:
                     expect(page.locator(".source-line.highlighted").first).to_be_visible()
@@ -82,6 +161,20 @@ def main() -> None:
                 page.get_by_role("checkbox", name="Request evaluated ML model").uncheck()
                 checks.append("settings-mark-stale")
                 page.get_by_role("button", name="File / ZIP", exact=True).click()
+                drop = page.locator(".input-panel .upload-box")
+                simulate_drop = """(target, name) => {
+                  const transfer = new DataTransfer();
+                  transfer.items.add(new File(["def test_drop(): pass"], name));
+                  target.dispatchEvent(new DragEvent("drop", {bubbles:true, dataTransfer:transfer}));
+                }"""
+                drop.evaluate(simulate_drop, "invalid.txt")
+                expect(page.locator(".input-panel [role=alert]")).to_contain_text("Choose a Python")
+                expect(run).to_be_disabled()
+                drop.evaluate(simulate_drop, "test_" + "v" * 80 + ".py")
+                run.click()
+                expect(page.get_by_role("heading", name="test_drop", exact=True)).to_be_visible()
+                check_reflow()
+                checks.append("drop-invalid-and-long-filename")
                 page.get_by_label("Source file or ZIP").set_input_files(
                     {
                         "name": "test_upload.py",
@@ -103,8 +196,44 @@ def main() -> None:
                     page.get_by_role("heading", name="Analysis coverage and limitations")
                 ).to_be_visible()
                 checks.append("syntax-422-is-rendered")
+                repo = page.get_by_role("textbox", name="Repository identity")
+                if args.runtime_demo:
+                    history = page.get_by_label("Import execution history (.jsonl)")
+                    demo = {
+                        "name": "recording.jsonl",
+                        "mimeType": "application/jsonl",
+                        "buffer": demo_events(),
+                    }
+                    history.set_input_files(demo)
+                    expect(repo).to_have_value("demo/dashboard")
+                    expect(page.locator(".observed-panel .notice [role=status]")).to_contain_text(
+                        "Added:"
+                    )
+                    metrics = page.locator(".runtime-metrics")
+                    expect(metrics.locator("dd").nth(0)).to_have_text("100.0%")
+                    expect(metrics.locator("dd").nth(1)).to_have_text("0.0%")
+                    expect(metrics.locator("dd").nth(2)).to_have_text("1")
+                    page.get_by_text("Daily trend (UTC)").click()
+                    expect(metrics.locator("tbody .bar-track")).to_be_visible()
+                    check_reflow()
+                    checks.append("jsonl-auto-repo-retry-chart")
+                    page.context.set_offline(True)
+                    try:
+                        page.get_by_role("button", name="Load history").click()
+                        expect(page.locator(".observed-panel [role=alert]")).to_be_visible()
+                        expect(metrics).to_have_count(0)
+                    finally:
+                        page.context.set_offline(False)
+                    repo.fill("other/repository")
+                    history.set_input_files(demo)
+                    expect(repo).to_have_value("demo/dashboard")
+                    expect(page.locator(".observed-panel .notice [role=status]")).to_contain_text(
+                        "Duplicates: 6"
+                    )
+                    expect(metrics.locator("dd").nth(2)).to_have_text("1")
+                    checks.append("failed-refresh-and-idempotent-reimport")
                 if args.runtime_repo:
-                    page.get_by_label("Runtime repository").fill(args.runtime_repo)
+                    repo.fill(args.runtime_repo)
                     page.get_by_role("button", name="Load history", exact=True).click()
                     expect(
                         page.get_by_role("heading", name="Reliability measurements")
