@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from flakydetector.application import AnalyzeService
+from flakydetector.changed import changed_tests
 from flakydetector.classifier.catboost_model import FlakyClassifier, ModelUnavailable
 from flakydetector.input import InputError, decode, directory_bundle, zip_bundle
 from flakydetector.models.domain import FlakySeverity
@@ -24,6 +25,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--project-root", type=Path)
+    parser.add_argument(
+        "--changed-only",
+        action="store_true",
+        help="Limit a Git directory scan to changed tests where possible",
+    )
+    parser.add_argument(
+        "--base-ref",
+        help="Compare the worktree with the merge base of this ref and HEAD (default HEAD)",
+    )
     parser.add_argument(
         "--format", choices=["text", "json", "sarif", "html", "markdown", "junit"], default="text"
     )
@@ -80,6 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         ).resolve()
         if not path.is_relative_to(project_root):
             raise ValueError("Analysis path must be inside --project-root")
+        if args.base_ref is not None and not args.changed_only:
+            raise ValueError("--base-ref requires --changed-only")
+        if args.changed_only and (not path.is_dir() or args.baseline or args.write_baseline):
+            raise ValueError("Partial scans require a directory and cannot use baselines")
         scope = path.relative_to(project_root).as_posix()
         diagnostics = ()
         if path.is_dir():
@@ -87,6 +101,21 @@ def main(argv: list[str] | None = None) -> int:
             prefix = path.relative_to(project_root)
             sources = {(prefix / k).as_posix(): v for k, v in bundle.sources.items()}
             diagnostics = bundle.diagnostics
+            if args.changed_only:
+                subset = changed_tests(
+                    project_root, args.base_ref if args.base_ref is not None else "HEAD", sources
+                )
+                if subset is None:
+                    print(
+                        "Changed-only: scanning full scope (shared, missing or no changes).",
+                        file=sys.stderr,
+                    )
+                else:
+                    sources = subset
+                    print(
+                        "Changed-only: scanning changed tests and parent conftest files.",
+                        file=sys.stderr,
+                    )
         elif path.suffix.lower() == ".zip":
             with path.open("rb") as stream:
                 bundle = zip_bundle(stream.read(settings.max_archive_bytes + 1), settings)
@@ -200,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     except (InputError, OSError, ValueError, ModelUnavailable) as exc:
         # No source values in ordinary CLI errors. Codes/constraints are described in docs.
         print(
-            f"Analysis/policy input rejected ({type(exc).__name__}); check paths, baseline and options.",
+            f"Analysis/policy input rejected ({type(exc).__name__}); check paths, Git ref, baseline and options.",
             file=sys.stderr,
         )
         return 2
