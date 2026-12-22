@@ -230,21 +230,30 @@ def main(argv: list[str] | None = None) -> int:
             attempts = attempts_from_events(events)
             if any(not a.complete for a in attempts):
                 return 2
-            failures = [a for a in attempts if a.outcome in {"failed", "error"}]
-            unquarantined = [
-                a
-                for a in failures
+            # Strict XPASS fails pytest even though its observation remains
+            # xpassed. It cannot be waived as a flaky failure or lost to teardown.
+            if any(e.failure_kind == "strict_xpass" for e in events):
+                return 1
+            # A later successful retry does not waive an earlier failure.
+            waived: set[str] = set()
+            for attempt in attempts:
+                if attempt.outcome not in {"failed", "error"}:
+                    continue
                 if not applies(
                     entries,
                     workspace=args.workspace,
                     repo=args.repo,
-                    nodeid=a.nodeid,
-                    source_hash=a.provenance.source_hash,
+                    nodeid=attempt.nodeid,
+                    source_hash=attempt.provenance.source_hash,
                     now=now,
-                )
-            ]
-            # All tests ran. Retry success does not automatically suppress earlier failures.
-            return 1 if unquarantined or (pytest_code == 1 and (not failures)) else 0
+                ):
+                    return 1
+                waived.update(attempt.event_ids)
+            if pytest_code == 1:
+                failed_reports = {e.event_id for e in events if e.outcome in {"failed", "error"}}
+                if not failed_reports or not failed_reports.issubset(waived):
+                    return 1
+            return 0
         return exit_code
     except (ValueError, OSError) as exc:
         print(f"Evidence operation rejected ({type(exc).__name__})", file=sys.stderr)

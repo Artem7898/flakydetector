@@ -200,3 +200,73 @@ def test_actual_xdist_worker_crash_is_not_passed_or_observed_flake(tmp_path):
             for o in MonitorEngine().evaluate(ev)
         ),
     )
+
+
+def test_quarantine_cannot_hide_strict_xpass_or_collection_errors(tmp_path, monkeypatch):
+    from flakydetector.runtime.cli import main
+
+    init_repo(
+        tmp_path,
+        """import pytest
+def test_known(): assert False
+@pytest.mark.xfail(strict=True, reason="must fail")
+def test_strict(): pass
+@pytest.mark.xfail(strict=False)
+def test_ordinary(): pass
+""",
+    )
+    (tmp_path / "test_uncollectable.py").write_text("def test_bad(:\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    cli = ["--db", str(tmp_path / "evidence.db"), "--repo", "example/repo"]
+    run = [
+        *cli,
+        "run",
+        "--env-id",
+        "ci",
+        "--image",
+        "ci",
+        "--seed-id",
+        "1",
+        "--",
+        "-p",
+        "flakydetector.pytest_flaky_trail.plugin",
+        "-q",
+    ]
+    known = "test_case.py::test_known"
+    strict = "test_case.py::test_strict"
+    ordinary = "test_case.py::test_ordinary"
+    assert main([*run, strict]) == 1
+    source_hash = recorded(tmp_path)[0].provenance.source_hash
+    assert (
+        main(
+            [
+                *cli,
+                "quarantine",
+                "--nodeid",
+                known,
+                "--source-hash",
+                source_hash,
+                "--owner",
+                "team",
+                "--issue",
+                "123",
+                "--approved-by",
+                "reviewer",
+                "--reason",
+                "known failure",
+            ]
+        )
+        == 0
+    )
+    assert main([*run, known]) == 0
+    assert main([*run, known, ordinary]) == 0
+    assert main([*run, known, strict]) == 1
+    xpasses = {
+        a.nodeid: a.failure_kind
+        for a in attempts_from_events(recorded(tmp_path))
+        if a.outcome == "xpassed"
+    }
+    assert xpasses == {strict: "strict_xpass", ordinary: "unknown"}
+    assert main([*run, "--continue-on-collection-errors", known, "test_uncollectable.py"]) == 2
