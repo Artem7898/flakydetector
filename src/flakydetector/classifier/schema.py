@@ -17,7 +17,7 @@ FEATURE_NAMES: tuple[str, ...] = (
     "ast_file_without_context",
     "ast_datetime_now",
     "ast_float_equality",
-    "ast_float_comparison",
+    "ast_float_comparison",  # Reserved v3 slot 10. Exact comparisons use ast_float_equality.
     "ast_total_patterns",
     "ast_max_confidence",
     "ast_avg_confidence",

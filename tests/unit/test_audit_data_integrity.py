@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import runpy
 import sys
+from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
 import pytest
 
 from flakydetector.application import AnalyzeService
+from flakydetector.classifier.catboost_model import FlakyClassifier
+from flakydetector.classifier.schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION, SCHEMA_HASH
 from flakydetector.dataset.benchmark import prepare_samples, split_by_repo
 from flakydetector.dataset.records import DatasetRecord
 from flakydetector.pytest_flaky_trail.storage import TrailStorage
@@ -226,3 +231,63 @@ def test_f08_shared_fixture_has_one_risk_location_two_affected_tests_and_source(
 )
 def test_f06_terminal_phase_table(reports, expected):
     assert TrailStorage._terminal(reports) == expected
+
+
+def test_reserved_float_slot_retains_existing_feature_contract():
+    assert FEATURE_SCHEMA_VERSION == "3.0.0"
+    assert SCHEMA_HASH == "4eff1fb7c342657584ec3293e8521afc1615050a2fc60b3a91cb645f57bfad28"
+    assert FEATURE_NAMES[9:11] == ("ast_float_equality", "ast_float_comparison")
+    (sample,) = prepare_samples([reviewed("train", "def test_case(): assert 1/3 == .333")])
+    assert len(sample.features) == 42 and sample.features[9:11] == (1, 0)
+
+
+def test_report_constant_features_use_only_training_split(tmp_path, monkeypatch):
+    # time_sleep is nonzero and constant in train, and absent in both other splits.
+    cases = [
+        ("train", "time.sleep(1)", "time.sleep(1); assert value == .1"),
+        ("validation", "pass", "time.time()"),
+        ("test", "value = 1", "assert random.random() > 0.5"),
+    ]
+    rows = [
+        reviewed(repo, f"import time, random\ndef test_case(): {body}\n", label=label)
+        for repo, negative, positive in cases
+        for label, body in enumerate((negative, positive))
+    ]
+    data = tmp_path / "synthetic.jsonl"
+    data.write_text("\n".join(row.model_dump_json() for row in rows))
+    report = tmp_path / "report.json"
+    output = tmp_path / "candidate.cbm"
+    script = Path(__file__).parents[2] / "scripts/train_model.py"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(script),
+            "--dataset",
+            str(data),
+            "--validation-repo",
+            "validation",
+            "--test-repo",
+            "test",
+            "--report",
+            str(report),
+            "--output",
+            str(output),
+        ],
+    )
+    # The report must remain usable even if the model fails its publication gate.
+    tiny = FlakyClassifier(iterations=3, depth=2)
+    with (
+        patch("flakydetector.classifier.catboost_model.FlakyClassifier", return_value=tiny),
+        patch.object(tiny, "predict_single", return_value=(False, 0.1)),
+        pytest.raises(SystemExit, match="Quality gate failed"),
+    ):
+        runpy.run_path(str(script), run_name="__main__")
+    assert not output.exists()
+    result = json.loads(report.read_text())
+    assert result["schema_hash"] == SCHEMA_HASH
+    names = result["constant_train_features"]
+    assert "ast_time_sleep" in names
+    assert "ast_float_comparison" in names
+    assert "ast_float_equality" not in names
+    assert names == [name for name in FEATURE_NAMES if name in names]
