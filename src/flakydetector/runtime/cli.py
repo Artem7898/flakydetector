@@ -236,8 +236,8 @@ def main(argv: list[str] | None = None) -> int:
                 "-m",
                 "pytest",
                 "--flaky-trail",
-                "--flaky-trail-db",
-                str(args.db.resolve()),
+                # A separate existing path can change pytest config discovery.
+                f"--flaky-trail-db={args.db.resolve()}",
                 "--flaky-trail-repo",
                 args.repo,
                 "--flaky-trail-workspace",

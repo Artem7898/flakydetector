@@ -19,6 +19,8 @@ python -m flakydetector.ci_integration.history --db data.db --repo owner/name st
 
 The CLI defaults to workspace `local`. Supply `--workspace` before the subcommand if the producer uses a different workspace. Repo and workspace must match the recording exactly. Only the GitHub subcommand needs HTTP support. A status check prints the inventory and coverage as JSON. Exit 0 requires complete coverage. Exit 2 indicates gaps, a pending scan or an error.
 
+When invoking pytest directly, pass an external database as a single argument, e.g. `--flaky-trail-db="$RUNNER_TEMP/history.db"`. An existing file passed as a separate argument can change how pytest discovers project settings before the plugin loads. An explicit root directory alone does not restore those settings.
+
 ### Scope, resumption and gaps
 
 Each import reads completed runs of one workflow filename, branch and trigger on GitHub.com, including successful and failed runs. The default trigger is `push`. Cancelled and timed-out runs are also inspected. PR triggers are excluded. To bound a backfill, specify an inclusive creation window such as `--created 2026-01-01..2026-01-07`. Set the window before inspecting test outcomes. GitHub limits filtered workflow searches to 1,000 results. Use smaller windows on busy repositories. The client requests 100 items per page and allows 100 pages per listing. Deleted runs absent from GitHub cannot be discovered.

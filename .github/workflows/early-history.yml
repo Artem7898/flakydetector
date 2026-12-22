@@ -41,7 +41,7 @@ jobs:
         run: |
           code=0
           .venv/bin/python -m pytest -q "tests/$SHARD" --flaky-trail \
-            --flaky-trail-db "$RUNNER_TEMP/history.db" --flaky-trail-repo "$GITHUB_REPOSITORY" \
+            --flaky-trail-db="$RUNNER_TEMP/history.db" --flaky-trail-repo "$GITHUB_REPOSITORY" \
             --flaky-trail-env "$ENV_ID" --flaky-trail-seed-id "$SEED_ID" \
             --flaky-trail-image "$ImageOS-$ImageVersion" || code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"

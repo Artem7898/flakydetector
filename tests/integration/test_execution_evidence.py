@@ -18,8 +18,12 @@ from flakydetector.utils.provenance import source_fingerprint
 SUITE = 'import pytest\n@pytest.fixture\ndef broken_setup():\n    raise RuntimeError("setup failed")\n@pytest.fixture\ndef broken_teardown():\n    yield\n    raise RuntimeError("teardown failed")\ndef test_setup(broken_setup): pass\ndef test_teardown(broken_teardown): pass\ndef test_call(): assert False\ndef test_ok(): pass\n@pytest.mark.skip(reason="intentional")\ndef test_skip(): pass\n@pytest.mark.xfail(reason="intentional")\ndef test_xfail(): assert False\n@pytest.mark.xfail(reason="intentional")\ndef test_xpass(): pass\n'
 
 
-def run_pytest(root, *extra):
-    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTEST_ADDOPTS"}}
+def run_pytest(root, *extra, ledger_path=None):
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PYTHONPATH", "PYTEST_ADDOPTS", "FLAKY_RUN_ID"}
+    }
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     result = subprocess.run(
         [
@@ -30,7 +34,7 @@ def run_pytest(root, *extra):
             "flakydetector.pytest_flaky_trail.plugin",
             "--flaky-trail",
             "--flaky-trail-db",
-            str(root / "trails.db"),
+            str(ledger_path or root / "trails.db"),
             "--flaky-trail-repo",
             "example/repo",
             "-q",
@@ -78,7 +82,21 @@ def test_real_phases_serial_and_xdist(tmp_path, workers):
         )
 
 
-def test_new_session_does_not_reuse_run_id(tmp_path):
+def test_relative_ledger_is_stable_when_a_test_changes_directory(tmp_path):
+    (tmp_path / "other").mkdir()
+    (tmp_path / "test_suite.py").write_text(
+        "def test_change(monkeypatch):\n    monkeypatch.chdir('other')\n"
+    )
+    result = run_pytest(tmp_path, ledger_path="trails.db")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (tmp_path / "other" / "trails.db").exists()
+    with closing(sqlite3.connect(tmp_path / "trails.db")) as conn:
+        assert conn.execute("SELECT count(*) FROM execution_events").fetchone() == (3,)
+        assert conn.execute("SELECT count(*) FROM phase_reports").fetchone() == (3,)
+
+
+def test_new_session_does_not_reuse_run_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLAKY_RUN_ID", "outer-ci-run")
     (tmp_path / "test_suite.py").write_text("def test_ok(): pass\n")
     run_pytest(tmp_path)
     run_pytest(tmp_path)

@@ -211,7 +211,8 @@ def test_ci_approval_checkout_and_recorder(tmp_path, monkeypatch):
     def run_pytest(command, cwd, env, timeout, check):
         assert cwd == tmp_path and timeout == p.timeout_seconds and not check
         assert env["PYTHONHASHSEED"] == "1" and "--flaky-trail" in command
-        db = EvidenceStore(Path(command[command.index("--flaky-trail-db") + 1]))
+        (arg,) = [a for a in command if a.startswith("--flaky-trail-db=")]
+        db = EvidenceStore(Path(arg.split("=", 1)[1]))
         db.ingest(rows(p, "base", 1, env["FLAKY_RUN_ID"], True), workspace=p.proposal.workspace)
         return SimpleNamespace(returncode=1)
 

@@ -12,6 +12,7 @@ from flakydetector.ci_integration import early
 def test_real_pytest_on_a_changed_test_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     base, head = tmp_path / "base", tmp_path / "head"
     base.mkdir()
+    (base / "pytest.ini").write_text("[pytest]\nmarkers = configured: project setting\n")
     (base / "test_cases.py").write_text("def test_removed(): pass\n")
     (base / "test_unchanged.py").write_text("def test_same(): pass\n")
     subprocess.run(["git", "init", "-q"], cwd=base, check=True)
@@ -32,7 +33,9 @@ def test_real_pytest_on_a_changed_test_file(tmp_path: Path, monkeypatch: pytest.
     )
     subprocess.run(["git", "clone", "-q", str(base), str(head)], check=True)
     (head / "test_cases.py").write_text(
-        "import pytest\n@pytest.mark.parametrize('x', [1, 2])\ndef test_x(x):\n    assert x == 1\n"
+        "import pytest\n@pytest.mark.parametrize('x', [1, 2])\ndef test_x(x, pytestconfig):\n"
+        "    assert any(m.startswith('configured:') for m in pytestconfig.getini('markers'))\n"
+        "    assert x == 1\n"
     )
     monkeypatch.chdir(head)
     monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)

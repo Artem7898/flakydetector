@@ -354,8 +354,8 @@ def run_arm(
             "-p",
             "no:cacheprovider",
             "--flaky-trail",
-            "--flaky-trail-db",
-            str(db.path),
+            # A separate existing path can change pytest config discovery.
+            f"--flaky-trail-db={db.path}",
             "--flaky-trail-workspace",
             p.workspace,
             "--flaky-trail-repo",
