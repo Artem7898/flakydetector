@@ -11,6 +11,7 @@ from flakydetector.analyzer.discovery import EXCLUDE as EXCLUDE
 from flakydetector.analyzer.discovery import selected
 from flakydetector.analyzer.fixture_parser import FixtureParser
 from flakydetector.analyzer.patches import apply_patch
+from flakydetector.analyzer.semantics import CLIENT_LOOKUPS, enrich_patterns
 from flakydetector.analyzer.syntax import (
     Function,
     argument,
@@ -78,6 +79,7 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         self.path = path
         self.lines = source.splitlines()
         self.matches: list[ASTPattern] = []
+        self.client_patches: dict[ast.Attribute, set[str]] = {}
         self.tests: list[TestDefinition] = []
         self.scopes = [Scope(name="", aliases=imports(tree))]
         # A from-import binds a callable in this module; patching the source module
@@ -281,7 +283,6 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         old_mocks = self.current.mocks.copy()
         old_protected = self.protected_open.copy()
         for item in node.items:
-            apply_patch(item.context_expr, self.current.aliases, self.current.mocks)
             expr = item.context_expr
             if isinstance(expr, ast.Call):
                 name = resolve(expr.func, self.current.aliases)
@@ -296,6 +297,8 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                         ),
                     )
             self.visit(item.context_expr)
+            # Arguments such as return_value are evaluated before entering the patch.
+            apply_patch(item.context_expr, self.current.aliases, self.current.mocks)
         self._block(node.body)
         self.current.mocks = old_mocks
         self.protected_open = old_protected
@@ -446,6 +449,13 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                 return f"{self.module_name}.{function.id}" in self.current.mocks
         return origin in self.current.mocks
 
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        # The semantic pass resolves client types. Keep only the relevant patches
+        # active at this precise lookup, including branches and nested contexts.
+        if self.current.mocks and (active := self.current.mocks & CLIENT_LOOKUPS):
+            self.client_patches[node] = active
+        self.generic_visit(node)
+
     def visit_Call(self, node: ast.Call) -> None:
         name = resolve(node.func, self.current.aliases)
         raw_name = dotted(node.func)
@@ -544,7 +554,9 @@ class FlakyPatternVisitor(ast.NodeVisitor):
             if raw_name in {"monkeypatch.undo", "mocker.stopall"}:
                 self.current.mocks.clear()
             if name in {"mocker.patch", "mocker.patch.object"}:
+                self.generic_visit(node)
                 apply_patch(node, self.current.aliases, self.current.mocks)
+                return
             if name == "monkeypatch.setattr":
                 if (
                     node.args
@@ -715,9 +727,9 @@ class ASTAnalyzer:
                 return failure("ast_too_large", "AST exceeds the configured node limit")
             visitor = FlakyPatternVisitor(tree, source, file_path)
             visitor.visit(tree)
-            from flakydetector.analyzer.semantics import enrich_patterns
-
-            visitor.matches = enrich_patterns(tree, source, file_path, visitor.matches)
+            visitor.matches = enrich_patterns(
+                tree, source, file_path, visitor.matches, visitor.client_patches
+            )
             fixtures = FixtureParser().parse_tree(tree, file_path)
         except SyntaxError as exc:
             return failure("syntax_error", exc.msg, exc.lineno)

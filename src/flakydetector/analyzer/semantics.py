@@ -31,6 +31,7 @@ CLIENTS = {
 }
 CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WSGITransport"}
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
+CLIENT_LOOKUPS = CLIENTS | {f"{client}.{method}" for client in CLIENTS for method in HTTP_METHODS}
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
 TASK_FACTORIES = {"asyncio.create_task", "asyncio.ensure_future", "asyncio.Task"}
@@ -137,10 +138,30 @@ def restored_settings(function: Function, aliases: dict[str, str]) -> dict[ast.A
 
 
 def enrich_patterns(
-    tree: ast.Module, source: str, path: str, patterns: list[ASTPattern]
+    tree: ast.Module,
+    source: str,
+    path: str,
+    patterns: list[ASTPattern],
+    client_patches: dict[ast.Attribute, set[str]] | None = None,
 ) -> list[ASTPattern]:
     result = list(patterns)
     module_aliases = imports(tree)
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            client_alias = resolve(statement.value, module_aliases)
+            if client_alias in CLIENTS:
+                for target in statement.targets:
+                    if isinstance(target, ast.Name):
+                        module_aliases[target.id] = client_alias
+
+    def patched(lookup: ast.expr, target: str) -> bool:
+        # A name imported or captured earlier does not re-read the patched attribute.
+        return (
+            isinstance(lookup, ast.Attribute)
+            and client_patches is not None
+            and target in client_patches.get(lookup, ())
+        )
+
     lines = source.splitlines()
 
     def analyze(function: Function, qualified: str, class_name: str | None) -> None:
@@ -214,12 +235,23 @@ def enrich_patterns(
         def binding(value: ast.expr, state: State) -> tuple[str, bool]:
             """Resolve the RHS before replacing any of its targets."""
             if isinstance(value, ast.Name):
-                return state.types.get(value.id, ""), value.id in state.controlled
+                imported = aliases.get(value.id, "")
+                kind = state.types.get(value.id, imported if imported in CLIENTS else "")
+                return kind, value.id in state.controlled
+            if isinstance(value, ast.Attribute):
+                target = resolve(value, {**aliases, **state.types})
+                if target in CLIENT_LOOKUPS:
+                    owner = dotted(value).split(".")[0]
+                    return target, owner in state.controlled or patched(value, target)
             if not isinstance(value, ast.Call):
                 return "", False
             constructor = call_type(value, state)
             if constructor not in CLIENTS:
                 return constructor, False
+            if patched(value.func, constructor) or (
+                isinstance(value.func, ast.Name) and value.func.id in state.controlled
+            ):
+                return constructor, True
             transport = next((kw.value for kw in value.keywords if kw.arg == "transport"), None)
             if isinstance(transport, ast.Call):
                 return constructor, call_type(transport, state) in CONTROLLED_TRANSPORTS
@@ -266,8 +298,13 @@ def enrich_patterns(
                 ):
                     client, controlled = binding(expr.func.value, state)
                     operation = expr.func.attr
-                if client in CLIENTS and operation in HTTP_METHODS and not controlled:
-                    network_call = f"{client}.{operation}"
+                network_call = f"{client}.{operation}"
+                if (
+                    client in CLIENTS
+                    and operation in HTTP_METHODS
+                    and not controlled
+                    and not patched(expr.func, network_call)
+                ):
                     kw = next((k.value for k in expr.keywords if k.arg == "timeout"), None)
                     metadata: dict[str, JsonValue] = {
                         "network_call": network_call,

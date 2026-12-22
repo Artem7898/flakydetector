@@ -32,8 +32,10 @@ applies to direct HTTP calls, clocks and async waits. The analyzer checks
 A side effect runs before the configured return value. A literal return value,
 including `None`, normally stops forwarding. An effect that calls the original
 can still execute it. A `DEFAULT` result falls through to the next behavior.
-Unknown callbacks retain the warning. Changes to a mock after installation
-and indirect aliases need manual review.
+Direct `Mock`, `MagicMock` and `AsyncMock` replacements follow the same checks
+for forwarding. A call inside a lambda can still run when the lambda builds a
+tuple or dictionary. Unknown callbacks retain the warning. Changes to a mock
+after installation and indirect aliases need manual review.
 
 ## Catalog
 
@@ -50,8 +52,11 @@ Client transport is not controlled by a supported boundary (v1.2.0).
 
 A direct constructor such as `httpx.Client().get(url)` and an assigned client
 use the same transport check. This includes `await httpx.AsyncClient().get(url)`.
-Only a recognized transport suppresses the warning for a supported client.
-Unknown factories and per-URL transport routing need separate review.
+A recognized transport or an active replacement at the client or method lookup
+can suppress the warning. Replacing `httpx.Client` leaves an earlier import or
+instance intact. Replacing `httpx.Client.get` affects later method lookups,
+including on an existing client. A bound method saved earlier keeps its original
+behavior. Unknown factories and per-URL transport routing need separate review.
 
 ### FD-TIME-001
 
