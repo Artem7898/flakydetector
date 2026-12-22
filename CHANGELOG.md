@@ -8,6 +8,14 @@ accuracy benchmark or a guarantee that every release gate has passed.
 See the [upgrade guide](docs/MIGRATION_0.3.0.md) before reusing baselines, policy
 reports or training data. No release or tag has been published for this candidate.
 
+### Corrections after the follow-up review
+
+- Check the complete retained CI population and export in one read snapshot before assigning a study label.
+- Require a verified trial matrix and a comparable, later failure before reopening a repair. Match the curated evidence before changing the case index. Untimed trials remain readable for their original verdict.
+- Preserve the local assignments and conditions that feed test assertions during patch review.
+- Analyze Python loop headers and short-circuit paths. Rebuild baselines with rule set 3.3.0 and the existing fingerprint format 2.
+- Recognize JS and TS test callbacks with timeouts and options. Follow direct local calls and skip uncalled function bodies.
+
 ### Opt-in modernization
 
 - Type-check all shipped scripts. Retain the verified ZIP, wheel and sdist.
@@ -26,7 +34,7 @@ reports or training data. No release or tag has been published for this candidat
 ### Breaking changes and migration
 
 - Recreate reviewed baselines from their trusted revision. Fingerprint 2 replaces
-  version 1 across Python 3.12 and 3.13. Rule set 3.2.0 updates matching semantics
+  version 1 across Python 3.12 and 3.13. Rule set 3.3.0 includes the updated matching semantics
   and adds FD-TIME-003. Baselines need explicit ruleset and fingerprint versions
   and matching versions for every finding, including those absent in the next scan.
   Existing SARIF consumers may see one-time ID changes.
