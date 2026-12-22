@@ -45,9 +45,20 @@ They do not change external services or randomness. Use `--flaky-trail-experimen
 `--flaky-trail-treatment-axis` and `--flaky-trail-treatment` only for deliberately controlled
 experiments; see `pytest --help` for the exact currently installed flags.
 
-The required CI matrix covers Python 3.12/3.13 and pytest 9.0.3/9.1.0 with xdist, rerunfailures
-and pytest-asyncio. Version records are uploaded. Missing required plugins cause failure,
-not an implicit green skip. Until this matrix actually runs, its YAML is not compatibility evidence.
+The required CI matrix covers Python 3.12 and 3.13 with pytest 9.0.3, 9.1.0 and
+9.2.0. To reproduce a single job from the repository root, install uv 0.12.18 and run
+
+```sh
+python scripts/runtime_matrix.py --python 3.13 --pytest 9.2.0 --freeze runtime-environment.txt
+```
+
+Each run creates a temporary virtual environment. It combines the API dependencies
+from `uv.lock`, the shared plugin dependencies from `scripts/runtime_requirements.txt`
+and one pytest pin from `scripts/runtime/`. uv checks package hashes before the script
+installs the local checkout. The script writes the installed packages to the requested
+file, then runs the integration suite with xdist, rerunfailures and pytest-asyncio.
+Missing plugins, empty runs and skipped cases fail the job. CI uploads the package
+list for each combination.
 
 With local xdist, the controller initializes SQLite WAL and both schemas before worker
 startup. Only workers record test reports. A bounded retry handles SQLITE_BUSY during
