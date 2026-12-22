@@ -19,45 +19,126 @@ function callee(node) {
   return '';
 }
 
+function expression(node) {
+  while (['ParenthesizedExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression'].includes(node?.type))
+    node = node.expression;
+  return node;
+}
+
+function inline(node) {
+  return node?.type === 'ArrowFunctionExpression' || node?.type === 'FunctionExpression';
+}
+
+function testCallback(args) {
+  // test(fn), test(name, fn[, timeout/options]), test(name, options, fn).
+  if (!args.length || args.length > 3) return;
+  const candidate = expression(args[args.length === 1 ? 0 : 1]);
+  if (inline(candidate)) return candidate;
+  if (args.length === 3 && ['ObjectExpression', 'Identifier', 'MemberExpression'].includes(candidate.type)) {
+    const last = expression(args[2]);
+    if (inline(last)) return last;
+  }
+}
+
+// A null binding shadows an outer name but has no known callable body.
+function bind(bindings, pattern, helper = null) {
+  if (!pattern) return;
+  switch (pattern.type) {
+    case 'Identifier':
+      bindings.set(pattern.name, helper);
+      break;
+    case 'AssignmentPattern':
+      bind(bindings, pattern.left);
+      break;
+    case 'RestElement':
+      bind(bindings, pattern.argument);
+      break;
+    case 'ArrayPattern':
+      for (const item of pattern.elements) bind(bindings, item);
+      break;
+    case 'ObjectPattern':
+      for (const item of pattern.properties) bind(bindings, item.value ?? item.argument);
+      break;
+  }
+}
+
+function blockScope(block, parent) {
+  // Index declarations before calls (function hoisting). Other bindings mask outer helpers.
+  const bindings = new Map();
+  for (const statement of block.body) {
+    if (statement.type === 'FunctionDeclaration') bind(bindings, statement.id, statement);
+    if (statement.type === 'VariableDeclaration') {
+      for (const {id, init} of statement.declarations) {
+        const value = expression(init);
+        bind(bindings, id, statement.kind === 'const' && inline(value) ? value : null);
+      }
+    }
+  }
+  return {bindings, parent};
+}
+
+function riskCalls(program) {
+  const calls = [];
+  const stack = [[program, null]];
+  const visited = new Set();
+
+  function enter(fn, parent) {
+    // Findings identify source sites, even when a helper recurses or has several callers.
+    if (!fn?.body || fn.generator || visited.has(fn)) return;
+    visited.add(fn);
+    const bindings = new Map();
+    bind(bindings, fn.id);
+    for (const param of fn.params) bind(bindings, param);
+    stack.push([fn.body, {bindings, parent}]);
+  }
+
+  while (stack.length) {
+    const [node, outer] = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    // Outside tests, keep discovering registrations inside suite wrappers. Inside tests,
+    // only a direct invocation admits another function body.
+    if (outer && (inline(node) || node.type === 'FunctionDeclaration')) continue;
+    const scope = outer && node.type === 'BlockStatement' ? blockScope(node, outer) : outer;
+    if (node.type === 'CallExpression') {
+      const target = expression(node.callee);
+      const name = callee(target);
+      const base = name.split('.')[0];
+      let owner = scope;
+      while (owner && !owner.bindings.has(base)) owner = owner.parent;
+      if (!owner && /^(test|it)(\.(only|concurrent))?$/.test(name)) {
+        enter(testCallback(node.arguments), scope);
+        continue;
+      }
+      if (scope) {
+        if (!owner && rules.has(name)) calls.push({name, node});
+        if (inline(target)) enter(target, scope);
+        // Resolve in the defining scope. A hoisted caller can refer to a later const.
+        if (owner && target.type === 'Identifier') enter(owner.bindings.get(name), owner);
+      }
+    }
+    for (const child of Object.values(node)) {
+      if (child && typeof child === 'object') stack.push([child, scope]);
+    }
+  }
+  return calls.sort((a, b) => a.node.start - b.node.start);
+}
+
 function resultsFor(file, source) {
   const parsed = parseSync(file, source);
   if (parsed.errors.length) throw new Error('Syntax errors');
-  const results = [];
-  const stack = [[parsed.program, false]];
   const starts = [0];
   for (const match of source.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) starts.push(match.index + match[0].length);
   const uri = file.split('/').map(encodeURIComponent).join('/');
-  while (stack.length) {
-    const [node, inTest] = stack.pop();
-    if (!node || typeof node !== 'object') continue;
-    if (node.type === 'CallExpression') {
-      const name = callee(node.callee);
-      if (/^(test|it)(\.(only|concurrent))?$/.test(name)) {
-        const callback = node.arguments.at(-1);
-        if (['ArrowFunctionExpression', 'FunctionExpression'].includes(callback?.type))
-          stack.push([callback.body, true]);
-        continue;
-      }
-      if (inTest && rules.has(name)) {
-        const [ruleId, text] = rules.get(name);
-        let low = 0, high = starts.length;
-        while (low + 1 < high) {
-          const mid = (low + high) >>> 1;
-          if (starts[mid] <= node.start) low = mid;
-          else high = mid;
-        }
-        const region = {startLine: low + 1, startColumn: node.start - starts[low] + 1};
-        const fingerprint = createHash('sha256').update(JSON.stringify([uri, ruleId, region])).digest('hex');
-        results.push({ruleId, level: 'warning', message: {text},
-          partialFingerprints: {'flakydetector-js/v1': fingerprint},
-          locations: [{physicalLocation: {artifactLocation: {uri}, region}}]});
-      }
-    }
-    for (const child of Object.values(node).reverse()) {
-      if (child && typeof child === 'object') stack.push([child, inTest]);
-    }
-  }
-  return results;
+  let line = 0;
+  return riskCalls(parsed.program).map(({name, node}) => {
+    const [ruleId, text] = rules.get(name);
+    while (line + 1 < starts.length && starts[line + 1] <= node.start) line++;
+    const region = {startLine: line + 1, startColumn: node.start - starts[line] + 1};
+    const fingerprint = createHash('sha256').update(JSON.stringify([uri, ruleId, region])).digest('hex');
+    return {ruleId, level: 'warning', message: {text},
+      partialFingerprints: {'flakydetector-js/v1': fingerprint},
+      locations: [{physicalLocation: {artifactLocation: {uri}, region}}]};
+  });
 }
 
 export function analyzeFiles(names, root = process.cwd()) {
@@ -82,7 +163,7 @@ export function analyzeFiles(names, root = process.cwd()) {
       failed++;
     }
   }
-  const driver = {name: 'FlakyDetector JS', semanticVersion: '1.0.0',
+  const driver = {name: 'FlakyDetector JS', semanticVersion: '1.1.0',
     rules: Array.from(rules.values(), ([id, text]) => ({id, shortDescription: {text}}))};
   const invocation = {executionSuccessful: failed === 0, properties: {failedFiles: failed}};
   return {version: '2.1.0', runs: [{tool: {driver}, columnKind: 'utf16CodeUnits', invocations: [invocation], results}]};
