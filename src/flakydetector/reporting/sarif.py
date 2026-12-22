@@ -69,7 +69,9 @@ def to_sarif(
                         },
                     },
                 ],
-                "fingerprints": {"flakydetector/v1": finding.finding_id},
+                "fingerprints": {
+                    f"flakydetector/v{finding.fingerprint_version}": finding.finding_id
+                },
                 "baselineState": {
                     "new": "new",
                     "existing": "unchanged",

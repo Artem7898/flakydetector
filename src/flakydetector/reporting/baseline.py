@@ -19,7 +19,7 @@ from flakydetector.reporting.catalog import FINGERPRINT_VERSION, RULESET_VERSION
 class Baseline(ValueModel):
     schema_version: Literal["1"] = "1"
     ruleset_version: str = RULESET_VERSION
-    fingerprint_version: str = FINGERPRINT_VERSION
+    fingerprint_version: str
     revision: str = Field(min_length=7, max_length=64)
     scope: str = Field(min_length=1)
     accepted_by: str = Field(min_length=1, max_length=200)
@@ -32,7 +32,11 @@ def create_baseline(
     if response.status != "ok":
         raise ValueError("Incomplete analysis cannot be accepted as a baseline")
     return Baseline(
-        revision=revision, scope=scope, accepted_by=accepted_by, findings=response.findings
+        fingerprint_version=FINGERPRINT_VERSION,
+        revision=revision,
+        scope=scope,
+        accepted_by=accepted_by,
+        findings=response.findings,
     )
 
 
@@ -44,6 +48,7 @@ def compare(
     if (
         baseline.ruleset_version != RULESET_VERSION
         or baseline.fingerprint_version != FINGERPRINT_VERSION
+        or any(f.fingerprint_version != FINGERPRINT_VERSION for f in baseline.findings)
     ):
         raise ValueError("Baseline requires explicit migration/review for this ruleset")
     old = {f.finding_id: f for f in baseline.findings}

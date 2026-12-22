@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from flakydetector.reporting.catalog import FINGERPRINT_VERSION
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -188,7 +190,7 @@ class SourceSnapshot(ValueModel):
 
 class StaticFinding(ValueModel):
     finding_id: str = Field(pattern="^[0-9a-f]{64}$")
-    fingerprint_version: str = "1"
+    fingerprint_version: str = FINGERPRINT_VERSION
     rule_id: str
     rule_version: str
     title: str

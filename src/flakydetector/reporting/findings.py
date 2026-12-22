@@ -8,6 +8,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Mapping
+from typing import cast
 
 from flakydetector.analyzer.syntax import character_column, imports, resolve
 from flakydetector.models.domain import AnalysisResponse, ASTPattern, StaticFinding
@@ -33,6 +34,20 @@ class Canonical(ast.NodeTransformer):
         return visited
 
 
+def structural_key(value: object) -> str:
+    """Stable AST encoding. Python 3.13 changed ast.dump's empty-field defaults."""
+    if isinstance(value, ast.AST):
+        fields = (
+            f"{key}={structural_key(item)}"
+            for key, item in ast.iter_fields(value)
+            if item is not None
+        )
+        return f"{type(value).__name__}({','.join(fields)})"
+    if isinstance(value, list):
+        return "[" + ",".join(structural_key(item) for item in cast(list[object], value)) + "]"
+    return repr(value)
+
+
 def signature(pattern: ASTPattern, tree: ast.Module | None, source: str) -> str:
     if tree is None:
         return pattern.pattern_type
@@ -52,12 +67,14 @@ def signature(pattern: ASTPattern, tree: ast.Module | None, source: str) -> str:
     preferred = [
         n for n in candidates if isinstance(n, (ast.Call, ast.Compare, ast.Assign, ast.AugAssign))
     ]
-    node = max(preferred or candidates, key=lambda n: len(ast.dump(n))) if candidates else None
+    node = (
+        max(preferred or candidates, key=lambda n: len(structural_key(n))) if candidates else None
+    )
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return digest([pattern.pattern_type, node.name, ast.dump(node.args)])
+        return digest([pattern.pattern_type, node.name, structural_key(node.args)])
     if node is None:
         return pattern.pattern_type
-    return ast.dump(Canonical(imports(tree)).visit(copy.deepcopy(node)), include_attributes=False)
+    return structural_key(Canonical(imports(tree)).visit(copy.deepcopy(node)))
 
 
 def build_findings(
