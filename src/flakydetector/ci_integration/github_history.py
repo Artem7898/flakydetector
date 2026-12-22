@@ -106,6 +106,10 @@ def import_actions(
     base = f"https://api.github.com/repos/{validate_repo(repo)}/actions"
     scope = f"{workflow}:{branch}:{event}:{created}"
     token = registry.begin(scope)
+    # Capture the denominator before downloading. A later timeout or download
+    # budget must leave the full job inventory visible to the operator.
+    queue: list[tuple[Job, int]] = []
+    capped = False
     for run in _pages(
         client,
         f"{base}/workflows/{workflow}/runs",
@@ -166,10 +170,13 @@ def import_actions(
                     or checkpoint == artifact_id
                 ):
                     continue
-                if limit == 0:
-                    return registry.coverage()
-                payload = _download(client, f"{base}/artifacts/{artifact_id}/zip")
-                receive(registry, job, artifact_id, payload)
-                limit -= 1
-    registry.finish(scope, token)
+                if len(queue) == limit:
+                    capped = True
+                else:
+                    queue.append((job, artifact_id))
+    for job, artifact_id in queue:
+        payload = _download(client, f"{base}/artifacts/{artifact_id}/zip")
+        receive(registry, job, artifact_id, payload)
+    if not capped:
+        registry.finish(scope, token)
     return registry.coverage()

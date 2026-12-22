@@ -118,6 +118,7 @@ def test_history_resume_shards_workflow_and_pytest_retries(tmp_path: Path, event
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         partial = import_actions(registry, client, **options, limit=1)
         assert not partial.is_complete and partial.scan_pending and partial.complete == 1
+        assert partial.expected == 4 and partial.coverage == 0.25
         with pytest.raises(httpx.HTTPStatusError):
             import_actions(registry, client, **options)
         assert registry.coverage().scan_pending
@@ -212,6 +213,7 @@ def test_conflict_failures_and_no_experimental_history(tmp_path: Path, monkeypat
     for payload in (
         archive(shard="integration"),
         archive(rows=events(provenance=context(experiment_id="early:test"))),
+        archive(rows=events(provenance=context(treatment_axis="order", treatment_value="reverse"))),
         archive(rows=events() * 2),
         archive(sha256="0" * 64),
         archive(events=2),

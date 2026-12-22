@@ -77,6 +77,8 @@ def _validate(event: ExecutionEvent, job: Job, manifest: Manifest) -> ExecutionE
         or event.collector != "pytest"
         or event.corroboration_id
         or event.provenance.experiment_id
+        or event.provenance.treatment_axis != "none"
+        or event.provenance.treatment_value
     ):
         raise ValueError("Unexpected event source or diagnostic experiment")
     # Scope external IDs to the job, keeping the original pytest invocation and attempt.

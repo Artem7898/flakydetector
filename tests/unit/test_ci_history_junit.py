@@ -76,3 +76,16 @@ def test_surefire_xml_namespaces_nested_suites_and_partial_reports():
 def test_unsupported_junit_input(xml):
     with pytest.raises(ValueError):
         parse_junit(xml, "test", "id")
+
+
+def test_nested_junit_ordinals_follow_document_order():
+    xml = b"""<testsuites tests="3">
+        <testsuite name="a" tests="2">
+          <testsuite name="b"><testcase name="dup"/></testsuite>
+          <testcase name="dup"/>
+        </testsuite>
+        <testsuite name="c"><testcase name="dup"/></testsuite>
+    </testsuites>"""
+    result = parse_junit(xml, "java", "job-9")
+    assert not result.partial
+    assert [(c.ordinal, c.suite) for c in result.cases] == [(0, "a/b"), (1, "a"), (2, "c")]

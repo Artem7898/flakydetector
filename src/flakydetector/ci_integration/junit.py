@@ -44,15 +44,16 @@ def parse_junit(raw: bytes, provider: str, report_id: str) -> Results:
         raise ValueError("Expected JUnit testsuite or testsuites")
     cases: list[Case] = []
     partial = False
-    stack = [(root, "", 0)]
-    while stack:
-        suite, parent, depth = stack.pop()
+
+    def visit(suite: ET.Element, parent: str, depth: int) -> None:
+        nonlocal partial
+        first = len(cases)
         if depth > 32:
             raise ValueError("Excessive suite nesting")
         suite_name = "/".join(x for x in (parent, suite.get("name")) if x)
         for node in suite:
             if _tag(node) in {"testsuite", "testsuites"}:
-                stack.append((node, suite_name, depth + 1))
+                visit(node, suite_name, depth + 1)
             elif _tag(node) == "testcase":
                 statuses = {_tag(child) for child in node}
                 outcome = (
@@ -77,9 +78,9 @@ def parse_junit(raw: bytes, provider: str, report_id: str) -> Results:
                     )
                 )
         if "tests" in suite.attrib:
-            partial |= int(suite.attrib["tests"]) != sum(
-                _tag(n) == "testcase" for n in suite.iter()
-            )
+            partial |= int(suite.attrib["tests"]) != len(cases) - first
+
+    visit(root, "", 0)
     return Results(
         provider=provider, report_id=report_id, cases=tuple(cases), partial=partial or not cases
     )
