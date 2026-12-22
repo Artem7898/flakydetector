@@ -12,6 +12,11 @@ from uuid import uuid4
 from flakydetector.utils.database import connect_private_database, enable_wal
 
 
+def is_strict_xpass(outcome: str, longrepr: object) -> bool:
+    """Retry plugins can rewrite a strict XPASS failure before logreport."""
+    return outcome in {"failed", "rerun"} and str(longrepr).startswith("[XPASS(strict)]")
+
+
 class TrailStorage:
     def __init__(self, db_path: str | Path = "flaky_trails.db") -> None:
         self.db_path = Path(db_path)
@@ -172,9 +177,7 @@ class TrailStorage:
             ).fetchall()
             reports = {
                 str(row[0]): (
-                    "xpassed"
-                    if str(row[1]) == "failed" and str(row[3]).startswith("[XPASS(strict)]")
-                    else str(row[1]),
+                    "xpassed" if is_strict_xpass(str(row[1]), row[3]) else str(row[1]),
                     bool(row[4]),
                 )
                 for row in rows

@@ -19,7 +19,7 @@ import pytest
 from pluggy import Result
 
 from flakydetector.pytest_flaky_trail.context import execution_snapshot
-from flakydetector.pytest_flaky_trail.storage import TrailStorage
+from flakydetector.pytest_flaky_trail.storage import TrailStorage, is_strict_xpass
 from flakydetector.reporting.findings import digest
 from flakydetector.runtime.models import ExecutionEvent, Outcome, Provenance
 from flakydetector.runtime.store import EvidenceStore
@@ -189,9 +189,7 @@ class Recorder:
             self.sequence += 1
             attempt = self.attempts.get(report.nodeid, 1)
             outcome = report.outcome
-            strict_xpass = outcome in {"failed", "rerun"} and str(report.longrepr).startswith(
-                "[XPASS(strict)]"
-            )
+            strict_xpass = is_strict_xpass(outcome, report.longrepr)
             if strict_xpass:
                 outcome = "xpassed"
             file_hash = None

@@ -99,7 +99,11 @@ def test_teardown(teardown_expected): pass
     )
 
 
-def test_f12_rewritten_rerun_report_keeps_longrepr(tmp_path):
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [("AssertionError: retry evidence", "failed"), ("[XPASS(strict)] unexpected", "xpassed")],
+)
+def test_f12_rewritten_rerun_report_keeps_longrepr(tmp_path, reason, expected):
     storage = TrailStorage(tmp_path / "trails.db")
     recorder = Recorder(
         storage=storage,
@@ -115,7 +119,7 @@ def test_f12_rewritten_rerun_report_keeps_longrepr(tmp_path):
             location=("test_case.py", 1, "test_retry"),
             keywords={},
             outcome="failed" if phase == "call" else "passed",
-            longrepr="AssertionError: retry evidence" if phase == "call" else None,
+            longrepr=reason if phase == "call" else None,
             when=phase,
             duration=0.01,
         )
@@ -124,7 +128,7 @@ def test_f12_rewritten_rerun_report_keeps_longrepr(tmp_path):
         recorder.pytest_runtest_logreport(report)
     with storage.connection() as conn:
         outcome, trace = conn.execute("SELECT outcome,traceback FROM test_trails").fetchone()
-        assert outcome == "failed" and "retry evidence" in trace
+        assert outcome == expected and reason in trace
         assert (
             conn.execute("SELECT outcome FROM phase_reports WHERE phase='call'").fetchone()[0]
             == "rerun"
