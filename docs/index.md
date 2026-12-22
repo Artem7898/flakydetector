@@ -34,6 +34,7 @@ MIGRATION_0.2.1
 :maxdepth: 1
 :caption: Evidence and research
 
+AUDIT
 BENCHMARK
 research_paper.EN
 research_paper.RU
