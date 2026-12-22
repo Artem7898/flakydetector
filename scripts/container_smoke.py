@@ -87,6 +87,15 @@ def wait_for_ready(
             time.sleep(min(interval, remaining))
 
 
+def build_command(tag: str) -> list[str]:
+    args = ["docker", "build", "--tag", tag]
+    if ca := os.getenv("FLAKY_BUILD_CA_FILE"):
+        if not Path(ca).is_file():
+            raise ValueError("FLAKY_BUILD_CA_FILE must point to a PEM bundle")
+        args.extend(["--secret", f"id=ca,src={Path(ca).resolve()}"])
+    return [*args, "."]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -117,7 +126,7 @@ def main() -> None:
                 path.write_bytes(content)
             report["stage"] = "build"
             run(
-                ["docker", "build", "--tag", tag, "."],
+                build_command(tag),
                 cwd=root,
                 timeout=1200,
                 log_path=args.report.with_suffix(".build.log"),
