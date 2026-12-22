@@ -35,6 +35,7 @@ MIGRATION_0.2.1
 :caption: Evidence and research
 
 AUDIT
+RULE_METRICS
 BENCHMARK
 research_paper.EN
 research_paper.RU
