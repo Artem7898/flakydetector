@@ -7,7 +7,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -37,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     export = sub.add_parser("export")
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--run-id", help="Export only this execution run")
+    rollup = sub.add_parser("rollup", help="UTC daily event and call counts, including retries")
+    rollup.add_argument("--limit", type=int, default=90, help="Days per page, 1 to 365")
+    rollup.add_argument("--cursor", type=date.fromisoformat, help="Return days before YYYY-MM-DD")
     prune = sub.add_parser("prune")
     prune.add_argument("--retention-days", type=int, default=30)
     quarantine = sub.add_parser("quarantine")
@@ -77,6 +80,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "ingest":
             added, duplicates = db.import_jsonl(args.file, workspace=args.workspace, repo=args.repo)
             print(json.dumps({"added": added, "duplicates": duplicates}))
+            return 0
+        if args.command == "rollup":
+            summary = db.rollup(
+                workspace=args.workspace, repo=args.repo, cursor=args.cursor, limit=args.limit
+            )
+            print(summary.model_dump_json())
             return 0
         if args.command == "prune":
             if args.retention_days < 1:

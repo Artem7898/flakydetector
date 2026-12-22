@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date as CalendarDate
 from datetime import datetime
 from typing import Literal
 
@@ -108,3 +109,20 @@ class MonitorObservation(ValueModel):
         "Root cause and causal contribution of static findings are not established.",
     )
     metrics: dict[str, float | int | None] = Field(default_factory=dict)
+
+
+class DailyRollup(ValueModel):
+    """UTC completion day. Count observed call phases including retry attempts."""
+
+    date: CalendarDate
+    events: int
+    runs: int
+    calls: int
+    failed_calls: int
+    failed_call_rate: float | None
+
+
+class RollupPage(ValueModel):
+    schema_version: Literal["1"] = "1"
+    daily: tuple[DailyRollup, ...]
+    next_cursor: CalendarDate | None

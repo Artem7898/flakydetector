@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
@@ -11,7 +11,7 @@ from pydantic import Field
 from flakydetector.dashboard.models import AnalysisRequest
 from flakydetector.input import InputError, decode
 from flakydetector.models.domain import AnalysisResponse, ValueModel
-from flakydetector.runtime.models import ExecutionEvent
+from flakydetector.runtime.models import ExecutionEvent, RollupPage
 from flakydetector.runtime.store import (
     MAX_EVENT_CURSOR,
     EventConflict,
@@ -265,6 +265,21 @@ def events_page(
     if not principal.permits("source:read", workspace):
         events = [e.model_copy(update={"traceback": None}) for e in events]
     return {"events": events, "next_cursor": next_cursor}
+
+
+@router.get("/rollup")
+def repository_rollup(
+    request: Request,
+    repo: str,
+    workspace: str = "local",
+    cursor: Annotated[date | None, Query(description="Return UTC days before this date")] = None,
+    limit: int = Query(90, ge=1, le=365),
+) -> RollupPage:
+    """Count non-expected passed, failed, error and rerun calls, including retries."""
+    from flakydetector.dashboard.main import require
+
+    require(request, "events:read", workspace)
+    return store(request).rollup(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
 
 
 @router.get("/monitors")

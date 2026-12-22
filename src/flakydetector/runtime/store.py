@@ -7,10 +7,10 @@ import json
 import sqlite3
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
-from flakydetector.runtime.models import ExecutionEvent
+from flakydetector.runtime.models import DailyRollup, ExecutionEvent, RollupPage
 from flakydetector.security.privacy import redact
 from flakydetector.utils.database import connect_private_database, enable_wal
 
@@ -62,6 +62,9 @@ class EvidenceStore:
             )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS event_scope_run ON execution_events(workspace, repo, json_extract(payload, '$.run_id'), id)",
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS event_scope_day ON execution_events(workspace, repo, substr(ended_at,1,10))",
             )
 
     @contextmanager
@@ -188,6 +191,47 @@ class EvidenceStore:
                 page_bytes += size
                 last_cursor = event_cursor
         return events, None
+
+    def rollup(
+        self, *, workspace: str, repo: str, cursor: date | None = None, limit: int = 90
+    ) -> RollupPage:
+        """Page by UTC day, newest first. Counts do not infer complete attempts."""
+        if not 1 <= limit <= 365:
+            raise ValueError("Rollup page size must be between 1 and 365 days")
+        # Stored timestamps are normalized to UTC on ingestion. An exclusive
+        # calendar cursor never splits a day, even across many raw event pages.
+        before = cursor.isoformat() if cursor else date.max.isoformat() + "T"
+        with self.connection() as db:
+            rows = db.execute(
+                """
+                WITH scoped AS (
+                    SELECT substr(ended_at,1,10) AS day,
+                           json_extract(payload,'$.run_id') AS run_id,
+                           CASE WHEN json_extract(payload,'$.phase') = 'call'
+                                 AND NOT json_extract(payload,'$.expected')
+                                THEN json_extract(payload,'$.outcome') END AS outcome
+                    FROM execution_events
+                    WHERE workspace=? AND repo=? AND substr(ended_at,1,10) < ?
+                )
+                SELECT day, count(*), count(DISTINCT run_id),
+                       count(*) FILTER (WHERE outcome IN ('passed','failed','error','rerun')),
+                       count(*) FILTER (WHERE outcome IN ('failed','error','rerun'))
+                FROM scoped GROUP BY day ORDER BY day DESC LIMIT ?
+                """,
+                (workspace, repo, before, limit + 1),
+            ).fetchall()
+        daily = tuple(
+            DailyRollup(
+                date=date.fromisoformat(day),
+                events=events,
+                runs=runs,
+                calls=calls,
+                failed_calls=failed,
+                failed_call_rate=failed / calls if calls else None,
+            )
+            for day, events, runs, calls, failed in rows[:limit]
+        )
+        return RollupPage(daily=daily, next_cursor=daily[-1].date if len(rows) > limit else None)
 
     def prune(
         self,
