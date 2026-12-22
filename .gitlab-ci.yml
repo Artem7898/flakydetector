@@ -17,3 +17,24 @@ flakydetector:
     when: always
     reports:
       junit: static.xml
+
+flakydetector-junit:
+  image: python:3.12-slim
+  stage: .post
+  rules:
+    - if: '$FLAKY_JUNIT_PATH'
+      when: always
+  allow_failure: true
+  before_script:
+    - python -m pip install uv==0.12.18
+    - uv sync --locked --no-dev
+  script:
+    - >-
+      .venv/bin/python -m flakydetector.ci_integration.history
+      --db junit-results.db --repo "$CI_PROJECT_PATH"
+      junit "$FLAKY_JUNIT_PATH" --provider gitlab
+      --report-id "$CI_PIPELINE_ID:$CI_JOB_ID" > junit-results.json
+  artifacts:
+    when: always
+    paths: [junit-results.json]
+    expire_in: 7 days
