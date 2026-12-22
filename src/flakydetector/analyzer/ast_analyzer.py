@@ -589,6 +589,19 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                     )
         self.generic_visit(node)
 
+    def _known_set(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name):
+            for scope in reversed(self.scopes):
+                if expr.id in scope.sets:
+                    return True
+                if expr.id in scope.locals:
+                    return False
+        return isinstance(expr, (ast.Set, ast.SetComp)) or (
+            isinstance(expr, ast.Call)
+            and resolve(expr.func, self.current.aliases)
+            in {"set", "frozenset", "builtins.set", "builtins.frozenset"}
+        )
+
     def _assignment(self, node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> None:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         for target in targets:
@@ -614,14 +627,13 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                     )
             if (
                 isinstance(target, ast.Name)
-                and isinstance(node.value, (ast.Set, ast.SetComp))
-                or (
-                    isinstance(target, ast.Name)
-                    and isinstance(node.value, ast.Call)
-                    and (resolve(node.value.func, self.current.aliases) == "set")
-                )
+                and node.value is not None
+                and not isinstance(node, ast.AugAssign)
             ):
-                self.current.sets.add(target.id)
+                if self._known_set(node.value):
+                    self.current.sets.add(target.id)
+                else:
+                    self.current.sets.discard(target.id)
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -634,11 +646,7 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         self._assignment(node)
 
     def visit_For(self, node: ast.For) -> None:
-        if (
-            self.current.name
-            and isinstance(node.iter, ast.Name)
-            and any(node.iter.id in s.sets for s in self.scopes)
-        ):
+        if self.current.name and self._known_set(node.iter):
             self.add(
                 node,
                 "dict_iteration",
@@ -651,17 +659,27 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         self.visit(node.iter)
         self._loop_body(node)
 
+    def _exact_float_comparison(self, node: ast.Compare) -> bool:
+        left = node.left
+        for op, right in zip(node.ops, node.comparators, strict=True):
+            operands = (left, right)
+            if (
+                isinstance(op, (ast.Eq, ast.NotEq))
+                and any(
+                    isinstance(n, ast.Constant) and isinstance(n.value, float) for n in operands
+                )
+                and not any(
+                    isinstance(n, ast.Call)
+                    and resolve(n.func, self.current.aliases) == "pytest.approx"
+                    for n in operands
+                )
+            ):
+                return True
+            left = right
+        return False
+
     def visit_Compare(self, node: ast.Compare) -> None:
-        if (
-            self.current.name
-            and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in node.ops)
-            and any(
-                (
-                    isinstance(n, ast.Constant) and isinstance(n.value, float)
-                    for n in [node.left, *node.comparators]
-                ),
-            )
-        ):
+        if self.current.name and self._exact_float_comparison(node):
             self.add(
                 node,
                 "float_equality",
@@ -674,25 +692,30 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Assert(self, node: ast.Assert) -> None:
+        insensitive = {
+            fn.args[0]
+            for fn in ast.walk(node.test)
+            if isinstance(fn, ast.Call)
+            and fn.args
+            and resolve(fn.func, self.current.aliases) in {"len", "sorted", "set", "frozenset"}
+        }
         for child in ast.walk(node.test):
             if (
                 isinstance(child, ast.Call)
+                and child not in insensitive
                 and resolve(child.func, self.current.aliases) in {"list", "tuple"}
                 and child.args
+                and self._known_set(child.args[0])
             ):
-                arg = child.args[0]
-                if isinstance(arg, ast.Set) or (
-                    isinstance(arg, ast.Call) and resolve(arg.func, self.current.aliases) == "set"
-                ):
-                    self.add(
-                        child,
-                        "set_in_assertion",
-                        C.NON_DETERMINISTIC_ORDER,
-                        S.MEDIUM,
-                        "Unordered set converted to an ordered assertion value",
-                        0.8,
-                        "Compare sets or explicitly sort",
-                    )
+                self.add(
+                    child,
+                    "set_in_assertion",
+                    C.NON_DETERMINISTIC_ORDER,
+                    S.MEDIUM,
+                    "Unordered set converted to an ordered assertion value",
+                    0.8,
+                    "Compare sets or explicitly sort",
+                )
         self.generic_visit(node)
 
 
