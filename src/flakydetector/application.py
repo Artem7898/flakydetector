@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -21,6 +22,7 @@ from flakydetector.models.domain import (
     FixtureInfo,
     FlakyCategory,
     FlakySeverity,
+    SourceAnalysis,
     SourceSnapshot,
     TestAnalysisResult,
     TestDefinition,
@@ -39,6 +41,47 @@ def _belongs_to_test(nodeid: object, *, file_path: str, test: TestDefinition) ->
         and qualified_name.split("[", 1)[0] == test.qualified_name
         and (test.name != "<module>")
     )
+
+
+type PatternKey = tuple[str, str, str | None]
+
+
+class _PatternIndex:
+    """Group nested test evidence by its outer function and fixtures by exact definition."""
+
+    def __init__(self, sources: Mapping[str, SourceAnalysis]) -> None:
+        self.by_test: dict[PatternKey, list[ASTPattern]] = defaultdict(list)
+        self.by_fixture: dict[PatternKey, list[tuple[int, ASTPattern]]] = defaultdict(list)
+        for path, source in sources.items():
+            for i, pattern in enumerate(source.patterns):
+                loc = pattern.location
+                if loc.function_name is None:
+                    continue
+                outer = loc.function_name.partition(".")[0]
+                self.by_test[path, outer, loc.class_name].append(pattern)
+                self.by_fixture[path, loc.function_name, loc.class_name].append((i, pattern))
+
+    def select(
+        self, source: SourceAnalysis, test: TestDefinition, fixtures: Sequence[FixtureInfo]
+    ) -> list[ASTPattern]:
+        selected = list(
+            source.patterns
+            if test.name == "<module>"
+            else self.by_test.get((source.file_path, test.name, test.class_name), ())
+        )
+        # Preserve the original sorted path and in-file pattern order even when fixture
+        # dependencies resolve in a different order. A pattern can belong to both lists.
+        additional = {
+            (f.file_path, i): p
+            for f in fixtures
+            for i, p in self.by_fixture.get((f.file_path, f.function_name, f.class_name), ())
+        }
+        if additional:
+            seen = {id(p) for p in selected}
+            selected.extend(
+                additional[key] for key in sorted(additional) if id(additional[key]) not in seen
+            )
+        return selected
 
 
 class Classifier(Protocol):
@@ -83,6 +126,7 @@ class AnalyzeService:
             name: item for name, item in parsed.items() if PurePosixPath(name).name != "conftest.py"
         }
         all_diagnostics = [*diagnostics, *(d for s in parsed.values() for d in s.diagnostics)]
+        pattern_index = _PatternIndex(parsed)
         logs = LogAnalyzer().analyze_log(log_content)
         results: list[TestAnalysisResult] = []
         assigned_logs: set[int] = set()
@@ -95,33 +139,11 @@ class AnalyzeService:
                     definitions.extend(config.fixtures)
             definitions.extend(source.fixtures)
             tests = source.tests or (TestDefinition(name="<module>", line=1),)
-            assigned: set[str] = set()
+            assigned: set[int] = set()
             for test in tests:
                 selection = resolve_fixtures(test, definitions, name)
-                fixture_functions = {
-                    (f.file_path, f.function_name, f.class_name) for f in selection.fixtures
-                }
-                selected = [
-                    p
-                    for p in source.patterns
-                    if test.name == "<module>"
-                    or (
-                        p.location.function_name is not None
-                        and p.location.function_name.split(".")[0] == test.name
-                        and (p.location.class_name == test.class_name)
-                    )
-                ]
-                for definition_source in parsed.values():
-                    for pattern in definition_source.patterns:
-                        if (
-                            pattern.location.file_path,
-                            pattern.location.function_name,
-                            pattern.location.class_name,
-                        ) in fixture_functions and pattern not in selected:
-                            selected.append(pattern)
-                assigned.update(
-                    p.model_dump_json() for p in selected if p.location.file_path == name
-                )
+                selected = pattern_index.select(source, test, selection.fixtures)
+                assigned.update(id(p) for p in selected if p.location.file_path == name)
                 for f in selection.fixtures:
                     if f.scope in SHARED_SCOPES and f.returns_mutable_literal:
                         selected.append(
@@ -204,7 +226,7 @@ class AnalyzeService:
                         ),
                     ),
                 )
-            unassigned = tuple(p for p in source.patterns if p.model_dump_json() not in assigned)
+            unassigned = tuple(p for p in source.patterns if id(p) not in assigned)
             if unassigned and source.tests:
                 results.append(
                     TestAnalysisResult(
