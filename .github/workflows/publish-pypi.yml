@@ -1,0 +1,179 @@
+name: Publish verified release files
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable GitHub release tag (vX.Y.Z)
+        type: string
+        required: true
+      run_id:
+        description: Successful signed FlakyDetector CI run on main
+        type: string
+        required: true
+      attempt:
+        description: CI run attempt
+        type: string
+        required: true
+        default: '1'
+      destination:
+        description: Publish GitHub assets first, then the same packages to PyPI
+        type: choice
+        options: [github, pypi]
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'Artem7898/flakydetector' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    env:
+      TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ inputs.run_id }}
+      ATTEMPT: ${{ inputs.attempt }}
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+      version: ${{ steps.check.outputs.version }}
+      wheel: ${{ steps.check.outputs.wheel }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require an existing published tag and its successful main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          sha=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          git merge-base --is-ancestor "$sha" "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT" > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "main" and
+            .event == "workflow_dispatch" and .conclusion == "success" and
+            .path == ".github/workflows/flaky_detection.yml"' run.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          jq -e '.draft == false and .prerelease == false' release.json
+          echo "TAG_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: candidate-attestation
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          path: verified
+      - name: Verify every signed subject before granting publish permissions
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESTINATION: ${{ inputs.destination }}
+        run: |
+          set -euo pipefail
+          python scripts/provenance.py verify verified --sha "$TAG_SHA" --run-id "$RUN_ID" --attempt "$ATTEMPT"
+          version=${TAG#v}
+          wheel="flakydetector-$version-py3-none-any.whl"
+          sdist="flakydetector-$version.tar.gz"
+          for file in "$wheel" "$sdist"; do
+            test -f "verified/$file"
+            if [[ "$DESTINATION" == pypi ]]; then
+              digest=$(sha256sum "verified/$file" | cut -d' ' -f1)
+              jq -e --arg file "$file" --arg digest "sha256:$digest" \
+                'any(.assets[]; .name == $file and .digest == $digest)' release.json
+            fi
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "wheel=$(sha256sum "verified/$wheel" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: archive
+        with:
+          name: verified-release-${{ github.run_attempt }}
+          path: verified/
+          if-no-files-found: error
+          retention-days: 1
+
+  github:
+    if: inputs.destination == 'github'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          path: verified
+          merge-multiple: true
+      - name: Attach signed files without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          for file in verified/*; do
+            existing=$(jq -r --arg name "${file##*/}" '.assets[] | select(.name == $name) | .digest' release.json)
+            if [[ -n "$existing" ]]; then
+              test "$existing" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            else
+              gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+
+  pypi:
+    if: inputs.destination == 'pypi'
+    needs: verify
+    environment: pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          path: verified
+          merge-multiple: true
+      - name: Stage only the two Python distributions
+        run: mkdir dist && cp verified/*.whl verified/*.tar.gz dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  install:
+    needs: [verify, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install the exact published wheel from PyPI
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          WHEEL_SHA256: ${{ needs.verify.outputs.wheel }}
+        run: |
+          set -euo pipefail
+          python -m venv clean
+          for wait in 2 4 8 16 32 64; do
+            clean/bin/python -m pip install --no-cache-dir --only-binary=:all: --index-url https://pypi.org/simple/ \
+              "flakydetector==$VERSION" --report report.json && break
+            sleep "$wait"
+          done
+          jq -e --arg hash "$WHEEL_SHA256" 'any(.install[]; .metadata.name == "flakydetector" and
+            .download_info.archive_info.hashes.sha256 == $hash)' report.json
+          clean/bin/python -m pip check
+          clean/bin/flakydetector --help
