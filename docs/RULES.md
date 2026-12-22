@@ -43,6 +43,11 @@ The [separate Node CLI](OPERATIONS.md) reports four additional IDs for direct
 calls in supported test callbacks. They are `FD-JS-NET-001` for `fetch`,
 `FD-JS-RANDOM-001` for `Math.random`, `FD-JS-TIME-001` for `Date.now` and
 `FD-JS-TIME-002` for `setTimeout`. Their file locations affect identity.
+The adapter accepts an inline callback before a timeout or after an options object.
+It follows immediately invoked functions and direct calls to local function declarations
+and `const` functions. A declaration on its own produces no finding. The adapter
+does not predict when code passed to an external scheduler will run.
+
 The following versioned catalog and regression measurements cover Python.
 
 ## Catalog
@@ -56,7 +61,11 @@ External network boundary (v1.1.0).
 
 ### FD-NET-002
 
-Client transport is not controlled by a supported boundary (v1.2.0).
+Client transport is not controlled by a supported boundary (v1.3.0).
+
+The analyzer checks the condition of `while` and the iterable of `for` and `async for`.
+A constant short-circuit operand can rule out a call. A conditional `await`
+does not establish completion on every path.
 
 A direct constructor such as `httpx.Client().get(url)` and an assigned client
 use the same transport check. This includes `await httpx.AsyncClient().get(url)`.
@@ -91,7 +100,7 @@ Concurrent scheduling (advisory) (v1.0.0).
 
 ### FD-ASYNC-003
 
-Task completion is not guaranteed (v1.1.0).
+Task completion is not guaranteed (v1.2.0).
 
 ### FD-STATE-001
 
@@ -103,11 +112,11 @@ Shared mutable fixture state (v1.1.0).
 
 ### FD-DB-001
 
-Shared database fixture without resolved reset (v1.1.0).
+Shared database fixture without resolved reset (v1.2.0).
 
 ### FD-CACHE-001
 
-Fixed cache key written by a test (v1.1.0).
+Fixed cache key written by a test (v1.2.0).
 
 ### FD-FS-001
 
@@ -115,11 +124,11 @@ File acquisition without a supported context (v1.1.0).
 
 ### FD-FS-002
 
-Literal shared write path (v1.1.0).
+Literal shared write path (v1.2.0).
 
 ### FD-ENV-001
 
-Working directory mutation without resolved restore (v1.1.0).
+Working directory mutation without resolved restore (v1.2.0).
 
 ### FD-ENV-002
 
@@ -127,7 +136,7 @@ Environment mutation without resolved restore (v1.1.0).
 
 ### FD-ENV-003
 
-Process locale or timezone mutation (v1.1.0).
+Process locale or timezone mutation (v1.2.0).
 
 ### FD-ORDER-001
 
@@ -139,7 +148,7 @@ Ordered assertion from an unordered set (v1.1.0).
 
 ### FD-RANDOM-001
 
-Assertion depends on an uncontrolled random draw (v1.1.0).
+Assertion depends on an uncontrolled random draw (v1.2.0).
 
 ### FD-PRECISION-001
 
@@ -151,7 +160,7 @@ High branch complexity (v1.0.0).
 
 ### FD-CONCURRENCY-001
 
-Background worker without guaranteed join (v1.0.0).
+Background worker without guaranteed join (v1.1.0).
 
 ### FD-POLL-001
 

@@ -10,7 +10,7 @@ the tested targets. React 19 and Vite 8 replace React 18 and Vite 7.
 ## Replace old baselines
 
 Fingerprint **2** uses a stable structural representation across supported Python
-versions. The rule set is **3.2.0**. A baseline requires explicit
+versions. The rule set is **3.3.0**. A baseline requires explicit
 `ruleset_version` and `fingerprint_version`. Each stored finding must match
 the current fingerprint and the version of its built-in or custom rule.
 A missing or mismatched version fails comparison with exit 2 even if the

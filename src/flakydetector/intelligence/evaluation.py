@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import Field, model_validator
 
 from flakydetector.application import AnalyzeService
-from flakydetector.ci_integration.registry import ci_run_ids
+from flakydetector.ci_integration.registry import ci_coverage, ci_run_ids
 from flakydetector.dataset.benchmark import NormalizeNames
 from flakydetector.dataset.records import DatasetRecord
 from flakydetector.models.domain import ValueModel
@@ -218,7 +218,47 @@ class Observation(ValueModel):
         return self
 
 
-def canonical_runs(attempts: list[Attempt], registry: Path | None) -> dict[str, Attempt]:
+def _initial_ci_runs(
+    registry: Path, events: Sequence[ExecutionEvent], *, workspace: str, repo: str
+) -> dict[str, str]:
+    """Verify the entire exported CI population before selecting first attempts."""
+    exported = {event.event_id: event for event in events}
+    if len(exported) != len(events):
+        raise ValueError("Duplicate event in CI export")
+    with closing(sqlite3.connect(registry.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        # A single SQLite read snapshot covers inventory, retention and event data.
+        db.execute("BEGIN")
+        mapping = ci_run_ids(db, workspace=workspace, repo=repo)
+        if not mapping or any(
+            e.workspace != workspace or e.repo != repo or e.run_id not in mapping for e in events
+        ):
+            raise ValueError("Unregistered CI jobs or mixed export scope")
+        if not ci_coverage(db, workspace=workspace, repo=repo).is_complete:
+            raise ValueError("Incomplete CI history. Check retained events and pending imports.")
+        initial: dict[str, str] = {}
+        rows = db.execute(
+            """SELECT e.event_id, e.payload, j.run_attempt FROM ci_jobs j
+               JOIN execution_events e ON e.workspace=j.workspace AND e.repo=j.repo
+                 AND json_extract(e.payload,'$.run_id')=j.run_id
+               WHERE j.workspace=? AND j.repo=?""",
+            (workspace, repo),
+        )
+        for event_id, payload, attempt in rows:
+            stored = ExecutionEvent.model_validate_json(payload)
+            # The evidence CLI omits tracebacks. Match all other fields, including
+            # adjacent tests, later attempts and shards, independently of row order.
+            if exported.pop(event_id, None) != stored.model_copy(update={"traceback": None}):
+                raise ValueError("CI export differs from registered events")
+            if attempt == 1:
+                initial[stored.run_id] = mapping[stored.run_id]
+        if exported:
+            raise ValueError("Unexpected events in CI export")
+    return initial
+
+
+def canonical_runs(
+    attempts: list[Attempt], registry: Path | None, *, events: Sequence[ExecutionEvent] = ()
+) -> dict[str, Attempt]:
     if not attempts:
         return {}
     if registry is None:
@@ -227,24 +267,14 @@ def canonical_runs(attempts: list[Attempt], registry: Path | None) -> dict[str, 
         if len({a.run_id for a in attempts}) != len(attempts):
             raise ValueError("Duplicate local run identity")
         return {a.run_id: a for a in attempts}
-    workspace, repo = attempts[0].workspace, attempts[0].repo
-    with closing(sqlite3.connect(registry.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        mapping = ci_run_ids(db, workspace=workspace, repo=repo)
-        if not mapping or any(a.run_id not in mapping for a in attempts):
-            raise ValueError("Unregistered CI jobs")
-        initial = {
-            row[0]
-            for row in db.execute(
-                """SELECT run_id FROM ci_jobs WHERE workspace=? AND repo=?
-            AND run_attempt=1 AND status='complete'""",
-                (workspace, repo),
-            )
-        }
+    initial = _initial_ci_runs(
+        registry, events, workspace=attempts[0].workspace, repo=attempts[0].repo
+    )
     selected: dict[str, Attempt] = {}
     for a in attempts:
         if a.run_id not in initial:
             continue
-        key = mapping[a.run_id]
+        key = initial[a.run_id]
         prior = selected.setdefault(key, a)
         if (
             prior.outcome != a.outcome
@@ -272,7 +302,7 @@ def observe(
         for a in executions
         if a.attempt == 1 and a.complete and a.outcome in {"passed", "failed", "error"}
     ]
-    runs = canonical_runs(attempts, registry)
+    runs = canonical_runs(attempts, registry, events=events)
     if len(runs) < 5:
         raise ValueError("Need at least five distinct first outcomes")
     attempts = list(runs.values())

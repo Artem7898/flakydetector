@@ -10,12 +10,13 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import uuid4
 
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from flakydetector.analyzer.syntax import imports, resolve
 from flakydetector.intelligence.evaluation import Hash, Identity, Sha, read_rows
@@ -81,6 +82,19 @@ class Trial(ValueModel):
     outcome: Literal["passed", "failed", "error"]
     regression_passed: bool
     evidence_ids: tuple[Identity, ...] = Field(min_length=1)
+    # Older stored trials predate recording the suite's time interval.
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_interval(self) -> Self:
+        if (self.started_at is None) != (self.ended_at is None) or (
+            self.started_at is not None
+            and self.ended_at is not None
+            and self.started_at > self.ended_at
+        ):
+            raise ValueError("Require a complete, ordered trial interval")
+        return self
 
 
 class Comparison(ValueModel):
@@ -107,12 +121,30 @@ class Comparison(ValueModel):
                 != (self.plan.proposal.base if row.arm == "base" else self.plan.patched)
             ):
                 raise ValueError("Trial does not match the approved matrix")
+        if self.recurrence is not None:
+            self._validate_recurrence(self.recurrence)
         return self
 
-    @property
-    def status(self) -> Literal["insufficient_evidence", "rejected", "verified", "reopened"]:
-        if self.recurrence:
-            return "reopened"
+    def _validate_recurrence(self, later: Trial) -> None:
+        if self._matrix_status() != "verified":
+            raise ValueError("Recurrence requires a verified original matrix")
+        original = next(t for t in self.trials if t.seed == later.seed and t.arm == "patched")
+        if (
+            later.context != original.context
+            or later.tests != original.tests
+            or not later.regression_passed
+            or set(later.evidence_ids).intersection(e for t in self.trials for e in t.evidence_ids)
+        ):
+            raise ValueError("Recurrence requires independent evidence under the same conditions")
+        ends = [t.ended_at for t in self.trials if t.ended_at is not None]
+        if (
+            len(ends) != len(self.trials)
+            or later.started_at is None
+            or later.started_at < max(ends)
+        ):
+            raise ValueError("Recurrence must follow the original matrix")
+
+    def _matrix_status(self) -> Literal["insufficient_evidence", "rejected", "verified"]:
         pairs = {(t.seed, t.arm): t for t in self.trials}
         if len(pairs) != 2 * len(self.plan.seeds):
             return "insufficient_evidence"
@@ -137,6 +169,12 @@ class Comparison(ValueModel):
             else "rejected"
         )
 
+    @property
+    def status(self) -> Literal["insufficient_evidence", "rejected", "verified", "reopened"]:
+        if self.recurrence is not None:
+            return "reopened"
+        return self._matrix_status()
+
 
 class Receipt(ValueModel):
     status: Literal["verified", "reopened", "insufficient_evidence", "rejected"]
@@ -147,6 +185,30 @@ class Receipt(ValueModel):
         if self.status != self.comparison.status:
             raise ValueError("Recorded status disagrees with the paired evidence")
         return self
+
+
+def _written_names(target: ast.expr) -> Iterator[str]:
+    # A write to a member or item can also change the value seen by a check.
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Subscript, ast.Attribute, ast.Starred)):
+        yield from _written_names(target.value)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from _written_names(element)
+
+
+def _bindings(node: ast.stmt | ast.expr) -> Iterator[str]:
+    if isinstance(node, (ast.Assign, ast.Delete)):
+        for target in node.targets:
+            yield from _written_names(target)
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+        yield from _written_names(node.target)
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        for alias in node.names:
+            yield alias.asname or alias.name.split(".")[0]
 
 
 def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
@@ -166,9 +228,25 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
         body = target.body
     if not isinstance(target, (ast.FunctionDef, ast.AsyncFunctionDef)):
         raise ValueError("Expected an exact test node ID")
-    checks: list[str] = []
+    checks: list[ast.stmt | ast.expr] = []
+    definitions: dict[str, list[ast.stmt | ast.expr]] = defaultdict(list)
     aliases = {**imports(module), **imports(target)}
+    # Include simple aliases of an assertion method or a mutable input.
+    for statement in target.body:
+        if isinstance(statement, ast.Assign) and isinstance(
+            statement.value, (ast.Name, ast.Attribute)
+        ):
+            for lhs in statement.targets:
+                if isinstance(lhs, ast.Name):
+                    aliases.setdefault(lhs.id, resolve(statement.value, aliases))
     for n in ast.walk(target):
+        if not isinstance(n, (ast.stmt, ast.expr)) or n is target:
+            continue
+        for bound in _bindings(n):
+            definitions[bound].append(n)
+            # A write through an alias may affect the original.
+            if bound in aliases:
+                definitions[aliases[bound].partition(".")[0]].append(n)
         if isinstance(n, ast.Call):
             name = resolve(n.func, aliases).split(".")[-1]
             if name in {
@@ -184,7 +262,7 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
             }:
                 raise ValueError("Skip, suppression or retry needs manual remediation")
             if name.startswith("assert") or name in {"fail", "raises", "warns"}:
-                checks.append(ast.dump(n))
+                checks.append(n)
         if isinstance(
             n,
             (
@@ -202,9 +280,24 @@ def _protected(source: str, nodeid: str) -> tuple[str, list[str]]:
                 ast.Match,
             ),
         ):
-            checks.append(ast.dump(n))
+            checks.append(n)
+
+    # Follow local definitions transitively, including rebinding and aliases.
+    # Protect every potential writer, even when a precise reaching definition
+    # cannot be determined statically. Unrelated setup can still change.
+    protected = set(checks)
+    # Include the values that determine whether a guarded check runs at all.
+    pending = checks.copy()
+    while pending:
+        for use in ast.walk(pending.pop()):
+            if isinstance(use, ast.Name) and isinstance(use.ctx, ast.Load):
+                for writer in definitions.pop(use.id, ()):
+                    if writer not in protected:
+                        protected.add(writer)
+                        pending.append(writer)
+    ordered = sorted((node.lineno, node.col_offset, ast.dump(node)) for node in protected)
     target.body = []
-    return ast.dump(module), checks
+    return ast.dump(module), [dump for _, _, dump in ordered]
 
 
 def checked_diff(before: str, after: str, nodeid: str) -> str:
@@ -328,6 +421,8 @@ def summarize(
         outcome=t.outcome,
         regression_passed=all(a.outcome == "passed" for a in attempts if a.nodeid != p.nodeid),
         evidence_ids=t.event_ids,
+        started_at=min(a.started_at for a in attempts),
+        ended_at=max(a.ended_at for a in attempts),
     )
 
 

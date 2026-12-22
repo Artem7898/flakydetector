@@ -375,12 +375,15 @@ def test_ci_observation_collapses_shards_and_excludes_reruns(tmp_path):
             matrix="unit",
             revision=BASE,
         )
-        registry.expect(job)
-        registry.seal(job, job_id, "complete")
-        return [
+        rows = [
             e.model_copy(update={"source_file_hash": case.source_sha256})
             for e in events(outcome, run=job.run_id)
         ]
+        registry.expect(job)
+        registry.reserve(job, job.run_id, len(rows), "pytest-session")
+        registry.store.ingest(rows, workspace=job.workspace)
+        registry.seal(job, job_id, "complete")
+        return rows
 
     groups = [e for i in range(1, 5) for e in group(i)]
     rows = groups + group(1, 2) + group(2, 3, attempt=2, outcome="failed")
@@ -388,13 +391,12 @@ def test_ci_observation_collapses_shards_and_excludes_reruns(tmp_path):
         ev.observe(case, NODE, rows, votes(case))
     with pytest.raises(ValueError, match="five"):
         ev.observe(case, NODE, rows, votes(case), registry=db)
-    result = ev.observe(case, NODE, rows + group(5), votes(case), registry=db)
+    rows += group(5)
+    result = ev.observe(case, NODE, rows, votes(case), registry=db)
     assert result.record.ignored == 2 and result.record.passed == 5 and result.record.failed == 0
     assert set(result.run_ids) == {f"github:ci:{i}" for i in range(1, 6)}
     with pytest.raises(ValueError, match="Conflicting"):
-        ev.observe(
-            case, NODE, rows + group(5) + group(5, 2, outcome="failed"), votes(case), registry=db
-        )
+        ev.observe(case, NODE, rows + group(5, 2, outcome="failed"), votes(case), registry=db)
     with pytest.raises(ValueError, match="Unregistered"):
         ev.observe(case, NODE, runtime(case, ["failed"]), votes(case), registry=db)
 

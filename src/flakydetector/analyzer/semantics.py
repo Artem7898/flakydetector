@@ -325,9 +325,25 @@ def enrich_patterns(
                         return True
             return False
 
-        def inspect(expr: ast.AST, state: State) -> None:
+        def inspect(expr: ast.AST, state: State) -> State:
             if isinstance(expr, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                return
+                return state
+            if isinstance(expr, ast.IfExp):
+                state = inspect(expr.test, state)
+                if isinstance(expr.test, ast.Constant):
+                    return inspect(expr.body if expr.test.value else expr.orelse, state)
+                return inspect(expr.body, state.copy()).merge(inspect(expr.orelse, state))
+            if isinstance(expr, ast.BoolOp):
+                # Short-circuiting may skip a later await, join or seed.
+                skipped: State | None = None
+                for value in expr.values:
+                    state = inspect(value, state)
+                    if isinstance(value, ast.Constant):
+                        if bool(value.value) == isinstance(expr.op, ast.Or):
+                            break
+                    elif value is not expr.values[-1]:
+                        skipped = state.copy() if skipped is None else skipped.merge(state)
+                return state if skipped is None else skipped.merge(state)
             if isinstance(expr, ast.Call):
                 name = call_type(expr, state)
                 raw = dotted(expr.func)
@@ -491,20 +507,22 @@ def enrich_patterns(
                         if isinstance(arg, ast.Name):
                             state.pending.pop(arg.id, None)
             for child in ast.iter_child_nodes(expr):
-                inspect(child, state)
+                state = inspect(child, state)
+            return state
 
         def block(body: list[ast.stmt], state: State) -> State:
             for st in body:
                 if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     continue
                 if isinstance(st, ast.If):
-                    inspect(st.test, state)
+                    state = inspect(st.test, state)
                     if isinstance(st.test, ast.Constant):
                         state = block(st.body if st.test.value else st.orelse, state)
                     else:
                         state = block(st.body, state.copy()).merge(block(st.orelse, state.copy()))
                     continue
                 if isinstance(st, (ast.For, ast.AsyncFor, ast.While)):
+                    state = inspect(st.test if isinstance(st, ast.While) else st.iter, state)
                     if (
                         isinstance(st, ast.While)
                         and isinstance(st.test, ast.Constant)
@@ -526,7 +544,7 @@ def enrich_patterns(
                     continue
                 if isinstance(st, (ast.With, ast.AsyncWith)):
                     for item in st.items:
-                        inspect(item.context_expr, state)
+                        state = inspect(item.context_expr, state)
                         if isinstance(item.optional_vars, ast.Name):
                             bind(item.optional_vars.id, binding(item.context_expr, state), state)
                     state = block(st.body, state)
@@ -535,7 +553,7 @@ def enrich_patterns(
                     value = st.value
                     targets = st.targets if isinstance(st, ast.Assign) else [st.target]
                     if value is not None:
-                        inspect(value, state)
+                        state = inspect(value, state)
                         rhs = binding(value, state)
                         random_value = uncontrolled_draw(value, state)
                         for t in targets:
@@ -586,8 +604,8 @@ def enrich_patterns(
                         "Assertion depends on an uncontrolled random draw",
                         "Inject a deterministic generator/seed; preserve the seed as provenance",
                     )
-                inspect(st, state)
-                if isinstance(st, (ast.Return, ast.Raise)):
+                state = inspect(st, state)
+                if isinstance(st, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
                     break
             return state
 

@@ -56,7 +56,7 @@ original language. Results and the HTTP client load on demand.
 
 [Follow the walkthrough](docs/GUIDE.md) to review a fixed delay, then import
 [the example recording](docs/_static/receipt.jsonl) and compare the two attempts.
-[Earlier demo on YouTube](https://youtu.be/xh7w1dCKVEU) · [Build both documentation languages](docs/readthedocs.md)
+[Watch the dashboard guide on YouTube](https://youtu.be/lSdBZUM38Z0) · [Build both documentation languages](docs/readthedocs.md)
 
 [Capabilities and unfinished boundaries](docs/CAPABILITY_MATRIX.md) ·
 [Rule measurements](docs/RULE_METRICS.md) · [Security](SECURITY.md) ·
@@ -148,7 +148,7 @@ Changed-only scans keep parent fixtures in scope. Shared or deleted inputs,
 unknown changes and empty diffs trigger a full scan. Baselines require a full scan.
 JSON records the requested and effective scan mode in `scan_scope`. A narrowed
 report cannot satisfy a full static policy, even when every selected file parsed.
-**Rebuild old baselines** with fingerprint 2 and rule set 3.2.0. Every saved
+**Rebuild old baselines** with fingerprint 2 and rule set 3.3.0. Every saved
 finding must carry its matching rule and fingerprint versions.
 The [integration guide](docs/MIGRATION_0.3.0.md) covers trusted Python call rules,
 [GitLab CI](.gitlab-ci.yml) and the [pre-commit hook](.pre-commit-hooks.yaml).

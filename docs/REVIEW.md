@@ -19,9 +19,24 @@ The [earlier audit](AUDIT.md) describes a different revision.
 | Repairs and retrieval | Reviewed proposals, paired pytest trials and a scoped index of verified cases. | External provider calls and automatic merging are outside the review. HTTP similarity search remains disabled. |
 | Languages | Four JavaScript/TypeScript checks in a separate Node command and a JUnit final-result adapter. | The web analyzer accepts Python. JUnit does not reconstruct attempts. Live GitLab execution is unconfirmed. |
 
-## Findings to resolve
+## Resolution of the five findings
 
-Priority reflects risk to a decision made from this evidence. These observations are still open on the reviewed revision.
+The table records the original reproduction steps on the audited revision.
+The subsequent changes address all five in the current tree.
+[Evaluation](EVALUATION.md) describes the complete CI export, assertion inputs
+and timed evidence required to revoke a case. [Rule coverage](RULES.md) covers
+loop expressions and JS callbacks. Regenerate baselines with rule set 3.3.0.
+
+Run the focused regression checks from the repository root with the locked dependencies installed.
+
+```bash
+python -m pytest -q tests/integration/test_evaluation_history.py tests/unit/test_evaluation.py tests/unit/test_repairs.py tests/unit/test_loop_headers.py
+node --test dashboard_frontend/src/js-risk.test.js
+```
+
+## Original findings
+
+Priority reflects risk to a decision made from this evidence. The reviewed revision predates the fixes.
 
 | Priority | Reproduction and observed behavior | Change and acceptance criterion |
 | --- | --- | --- |
@@ -36,7 +51,7 @@ Reopening here refers to the local repair record. No external ticket was modifie
 
 ## Acceptance sequence
 
-1. Protect study labels and verified repair records. Keep automatic exceptions and model activation opt-in. Add regression tests before changing either decision path.
+1. Keep the regression checks for labels and repair decisions in CI. Keep automatic exceptions and model activation opt-in.
 2. Extend detector coverage and measure false positives alongside misses. Freeze a multi-project study and collect two independent ballots per case. Use a third reviewer for disagreements.
 3. Test live history capture, GitLab, Code Scanning, Jira and Slack in designated test projects. Verify both hosted documentation paths and the signed build independently.
 4. Complete a keyboard and screen-reader review with users. The 13 automated Chromium scenarios cover workflows, language switching, reflow and keyboard interaction. They do not establish WCAG conformance.

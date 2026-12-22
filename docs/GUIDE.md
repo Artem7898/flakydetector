@@ -1,6 +1,6 @@
 # Review a test and investigate a retry
 
-Follow the steps below or watch the offline edition (2 min 28 s). The video uses a synthetic English voice. Use the player’s **CC** menu to switch captions on or off.
+Follow the steps below or [watch the walkthrough on YouTube](https://youtu.be/lSdBZUM38Z0) (2 min 28 s). The video uses a synthetic English voice. Use the player’s **CC** menu to switch captions on or off.
 
 [Russian captions](_static/guide.ru.vtt) ·
 [English captions](_static/guide.en.vtt)

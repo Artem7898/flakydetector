@@ -1,8 +1,11 @@
 """Synthetic traces and subprocess doubles. No suggested code is executed."""
 
+import inspect
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +16,7 @@ from flakydetector.intelligence.evaluation import write_rows
 from flakydetector.llm import AdvisoryRecord, Explanation
 from flakydetector.reporting.findings import digest
 from flakydetector.runtime.store import EvidenceStore
-from tests.unit.test_product_core import context, events
+from tests.unit.test_product_core import NOW, context, events
 
 BEFORE = "def test_x():\n    clock.sleep(1)\n    assert done()\n"
 AFTER = BEFORE.replace("clock.sleep(1)", "wait_for_completion()")
@@ -57,7 +60,7 @@ def plan():
     )
 
 
-def rows(p, arm, seed, run_id, failed):
+def rows(p, arm, seed, run_id, failed, when=NOW):
     revision = BASE if arm == "base" else NEW
     file_hash = p.proposal.original_file if arm == "base" else p.proposal.patched_file
     provenance = context(
@@ -71,16 +74,28 @@ def rows(p, arm, seed, run_id, failed):
     )
     return [
         e.model_copy(update={"source_file_hash": file_hash})
-        for e in events("failed" if failed else "passed", run=run_id, provenance=provenance)
-        + events(node="test_y.py::test_y", run=run_id, invocation="other", provenance=provenance)
+        for e in events(
+            "failed" if failed else "passed", run=run_id, provenance=provenance, when=when
+        )
+        + events(
+            node="test_y.py::test_y",
+            run=run_id,
+            invocation="other",
+            provenance=provenance,
+            when=when,
+        )
     ]
 
 
-def trial(p, arm, seed, failed=None, run_id=None):
+def trial(p, arm, seed, failed=None, run_id=None, *, when=NOW):
     if failed is None:
         failed = arm == "base"
     rid = run_id or f"{arm}-{seed}"
-    return fix.summarize(p, arm, seed, rid, rows(p, arm, seed, rid, failed), int(failed))
+    return fix.summarize(p, arm, seed, rid, rows(p, arm, seed, rid, failed, when), int(failed))
+
+
+def recurrence(p):
+    return trial(p, "patched", 1, True, "later", when=NOW + timedelta(days=1))
 
 
 def complete(p):
@@ -109,6 +124,68 @@ def checked(p, trials, recurrence=None):
 def test_no_weakening_or_retry(after):
     with pytest.raises(ValueError):
         fix.checked_diff(BEFORE, after, NODE)
+
+
+@pytest.mark.parametrize(
+    ("body", "replacement"),
+    [
+        ("result = read_value()\nassert result == 1", "1"),
+        ("result: int = read_value()\nassert result == 1", "1"),
+        ("raw = read_value()\nresult = normalize(raw)\nassert result == 1", "1"),
+        ("result, other = read_value()\nself.assertEqual(result, 1)", "(1, 0)"),
+        ("result = read_value()\nassert result == 1", "read_value()\nresult = 1"),
+        ("result = read_value()\nassert result == 1", "read_value()\nresult += 1"),
+        ("result = read_value()\nassert result == 1", "read_value()\n(result := 1)"),
+        ("result = read_value()\nassert result.value == 1", "read_value()\nresult.value = 1"),
+        ('result = read_value()\nassert result["v"] == 1', 'read_value()\nresult["v"] = 1'),
+        ("result = read_value()\ncheck.assert_called_with(result)", "1"),
+        ("result = read_value()\ncheck = self.assertEqual\ncheck(result, 1)", "1"),
+        ("enabled = read_value()\nif enabled: assert ok()", "False"),
+        ("values = read_value()\nfor item in values: assert item == 1", "[]"),
+        (
+            'result = read_value()\nassert result["v"] == 1',
+            'read_value()\nalias = result\nalias["v"] = 1',
+        ),
+    ],
+)
+def test_checked_diff_protects_inputs_to_checks(body, replacement):
+    def source(lines):
+        return "def test_x(self):\n    " + lines.replace("\n", "\n    ") + "\n"
+
+    with pytest.raises(ValueError, match="check"):
+        fix.checked_diff(source(body), source(body.replace("read_value()", replacement)), NODE)
+
+
+@pytest.mark.parametrize("rebind", ["read_value = lambda: 1", "def read_value(): return 1"])
+def test_diff_prevents_shadowing_the_checked_callable(rebind):
+    before = "def test_x():\n    delay()\n    assert read_value() == 1\n"
+    with pytest.raises(ValueError):
+        fix.checked_diff(before, before.replace("delay()", rebind), NODE)
+
+
+def test_diff_keeps_assignment_order_relative_to_assertions():
+    before = "def test_x(result):\n    result = read_value()\n    assert result == 1\n"
+    after = "def test_x(result):\n    assert result == 1\n    result = read_value()\n"
+    with pytest.raises(ValueError):
+        fix.checked_diff(before, after, NODE)
+
+
+def test_approved_synchronization_change_still_detects_an_adverse_value():
+    # Exercise only a hand-written test fixture. Never execute submitted source.
+    def test_x(read_value, wait_ready):
+        timeout = 3
+        wait_ready(timeout)
+        result = read_value()
+        assert result == 1
+
+    after = dedent(inspect.getsource(test_x))
+    before = after.replace("timeout = 3", "timeout = 1").replace(
+        "wait_ready(timeout)", "sleep(timeout)"
+    )
+    assert "+    wait_ready(timeout)" in fix.checked_diff(before, after, NODE)
+    test_x(lambda: 1, lambda _: None)
+    with pytest.raises(AssertionError):
+        test_x(lambda: 0, lambda _: None)
 
 
 def test_change_is_bound_to_one_observed_source_and_exact_test():
@@ -150,8 +227,79 @@ def test_paired_verdict_requires_reproduction_same_context_and_full_regression()
         checked(p, valid, valid[1])
     with pytest.raises(ValueError, match="disagrees"):
         fix.Receipt(status="verified", comparison=fix.Comparison(plan=p, trials=()))
-    row = trial(p, "patched", 1, True, "later")
+    row = recurrence(p)
     assert checked(p, valid, row).status == "reopened"
+
+
+def test_recurrence_requires_verified_pairs_and_independent_comparable_evidence():
+    p = plan()
+    valid = complete(p)
+    later = recurrence(p)
+    for incomplete in ([], valid[:1], valid[:-1], [*valid[:-1], trial(p, "patched", 5, True)]):
+        with pytest.raises(ValueError, match="verified"):
+            checked(p, incomplete, later)
+    for change in (
+        {"context": valid[3].context},
+        {"tests": later.tests + 1},
+        {"regression_passed": False},
+        {"evidence_ids": valid[1].evidence_ids},
+    ):
+        with pytest.raises(ValueError, match="Recurrence"):
+            checked(p, valid, later.model_copy(update=change))
+    with pytest.raises(ValueError, match="Recurrence"):
+        checked(p, valid, trial(p, "patched", 1, True, "overlap"))
+    # A fresh run ID cannot turn a stale result into a later failure.
+    with pytest.raises(ValueError, match="Recurrence"):
+        checked(p, valid, trial(p, "patched", 1, True, "old", when=NOW - timedelta(days=1)))
+
+
+def test_index_rejects_substituted_matrix_and_invalid_receipts_without_writing(tmp_path):
+    p = plan()
+    valid = complete(p)
+    card = rag.Card(
+        receipt=checked(p, valid),
+        symptom="Delayed processing",
+        resolution="Wait explicitly",
+        curator="human",
+    )
+    rag.rebuild(tmp_path, card.scope, [card], [])
+    path = rag.index_path(tmp_path, card.scope)
+    original = path.read_bytes()
+    later = recurrence(p)
+    different = [trial(p, "base", 1, run_id="other-base"), *valid[1:]]
+    with pytest.raises(ValueError, match="original"):
+        rag.rebuild(tmp_path, card.scope, [], [checked(p, different, later)])
+    serialized = checked(p, valid, later).model_dump(mode="json")
+    serialized["comparison"]["trials"] = serialized["comparison"]["trials"][:1]
+    with pytest.raises(ValueError, match="verified"):
+        fix.Receipt.model_validate(serialized)
+    assert path.read_bytes() == original
+    # Matrix order is immaterial. Replaying a valid revocation remains idempotent.
+    update = checked(p, list(reversed(valid)), later)
+    revoked = rag.rebuild(tmp_path, card.scope, [], [update])
+    assert not revoked.cards and revoked.reopened == {p.identity}
+    assert rag.rebuild(tmp_path, card.scope, [], [update]) == revoked
+
+
+def test_timed_recurrence_preserves_legacy_receipts_and_rejects_partial_timing():
+    p = plan()
+    valid = complete(p)
+    later = recurrence(p)
+    assert later.started_at == NOW + timedelta(days=1)
+    assert later.ended_at > later.started_at
+    for times in ({"started_at": None}, {"ended_at": None}, {"ended_at": NOW}):
+        with pytest.raises(ValueError, match="interval"):
+            fix.Trial.model_validate({**later.model_dump(), **times})
+    legacy = [
+        fix.Trial.model_validate(t.model_dump(exclude={"started_at", "ended_at"})) for t in valid
+    ]
+    assert checked(p, legacy).status == "verified"
+    with pytest.raises(ValueError, match="Recurrence"):
+        checked(p, legacy, later)
+    with pytest.raises(ValueError, match="Recurrence"):
+        checked(p, [legacy[0], *valid[1:]], later)
+    with pytest.raises(ValueError, match="Recurrence"):
+        checked(p, valid, later.model_copy(update={"started_at": None, "ended_at": None}))
 
 
 def test_incomplete_retry_and_unexplained_pytest_status_rejected():
@@ -341,7 +489,7 @@ def test_cli_propose_review_verify_curate_search_reopen(tmp_path, monkeypatch, c
     summary = json.loads(capsys.readouterr().out)
     assert summary["word_jaccard"]["recall_at_k"] == summary["char_tfidf"]["mrr_at_k"] == 1
     failure = tmp_path / "later"
-    failure.write_text(trial(p, "patched", 1, True, "later").model_dump_json())
+    failure.write_text(recurrence(p).model_dump_json())
     reopened = tmp_path / "reopened"
     with pytest.raises(SystemExit) as exc:
         invoke(
