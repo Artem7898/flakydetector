@@ -125,3 +125,11 @@ footer { border-top: 1px solid #d7e2e5; text-align: center; color: #536a78; font
 .runtime-metrics th,.runtime-metrics td {padding:.6rem;text-align:left;border-bottom:1px solid var(--border);}
 .observed-panel pre {overflow:auto;max-height:20rem;}
 .observed-panel .notice button {margin-right:.5rem;}
+.daily-trend { overflow-x: auto; max-width: 100%; }
+.daily-trend table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.daily-trend :is(td, th) { white-space: nowrap; padding: .6rem; text-align: start; }
+.daily-trend caption { text-align: start; padding-block: .5rem; font-weight: 600; }
+.daily-trend .bar-track, .runtime-metrics dd .bar-track { margin-top: .4rem; min-width: 6rem; }
+.observed-panel .bar-track span { background: #087561; }
+.observed-panel select { max-width: 100%; }
+.summary-card, .observed-panel { overflow-wrap: anywhere; }

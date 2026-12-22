@@ -69,3 +69,19 @@ export function matchedStaticFindings(analysis, attempt) {
   const definition = attempt.nodeid.replace(/\[[\s\S]*$/, '');
   return analysis.findings.filter(f => f.test_nodeids.some(node => node === definition));
 }
+
+/** Phase-event aggregates include retries. They cannot substitute for first-attempt metrics. */
+export function validateRollup(value) {
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const day = s => text(s) && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  if (value?.schema_version !== '1' || !Array.isArray(value.daily)
+      || !(value.next_cursor === null || day(value.next_cursor))
+      || value.daily.some(row => !day(row?.date)
+        || ![row.events, row.runs, row.calls, row.failed_calls].every(count)
+        || row.calls > row.events || row.failed_calls > row.calls || row.runs > row.events
+        || (row.calls === 0 ? row.failed_call_rate !== null :
+          !finite(row.failed_call_rate) || row.failed_call_rate < 0 || row.failed_call_rate > 1))) {
+    throw new Error('Invalid daily event rollup');
+  }
+  return value;
+}

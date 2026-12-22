@@ -14,3 +14,5 @@ export const exportAnalysis = (analysis, token, format, includeSource = false) =
   {analysis, format, include_source: includeSource, confirm_source: includeSource}, {params: {workspace: analysis.workspace}, headers: auth(token)});
 export const runtimeGet = (path, repo, workspace, token, signal) => api.get(path, {params: {repo, workspace}, headers: auth(token), signal});
 export const runtimePost = (path, payload, workspace, token, signal) => api.post(path, payload, {params: {workspace}, headers: auth(token), signal});
+export const dailyRollup = (repo, workspace, token, signal, cursor) =>
+  api.get('/rollup', {params: {repo, workspace, limit: 90, cursor}, headers: auth(token), signal});
