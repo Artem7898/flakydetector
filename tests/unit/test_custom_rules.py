@@ -72,3 +72,19 @@ def test_local_rules_must_match_baseline_even_with_no_findings():
 def test_invalid_custom_metadata(changes):
     with pytest.raises(ValueError):
         replace(RULE, **changes)
+
+
+def test_baseline_checks_version_of_each_custom_finding():
+    service = AnalyzeService(custom_rules=[RULE])
+    current = service.analyze(FILES)
+    baseline = create_baseline(current, revision="abc1234", scope=".", accepted_by="reviewer")
+    compared, _ = compare(current, baseline, expected_revision="abc1234", scope=".")
+    assert compared.findings[0].baseline_state == "existing"
+    expired = baseline.findings[0].model_copy(update={"rule_version": "0.9.0"})
+    with pytest.raises(ValueError, match="migration"):
+        compare(
+            current,
+            baseline.model_copy(update={"findings": (expired,)}),
+            expected_revision="abc1234",
+            scope=".",
+        )

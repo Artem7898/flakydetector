@@ -13,18 +13,30 @@ from flakydetector.models.domain import (
     StaticFinding,
     ValueModel,
 )
-from flakydetector.reporting.catalog import FINGERPRINT_VERSION, RULESET_VERSION
+from flakydetector.reporting.catalog import FINGERPRINT_VERSION, RULES, RULESET_VERSION
 
 
 class Baseline(ValueModel):
     custom_rule_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: Literal["1"] = "1"
-    ruleset_version: str = RULESET_VERSION
+    ruleset_version: str
     fingerprint_version: str
     revision: str = Field(min_length=7, max_length=64)
     scope: str = Field(min_length=1)
     accepted_by: str = Field(min_length=1, max_length=200)
     findings: tuple[StaticFinding, ...]
+
+
+def _require_current_findings(
+    findings: tuple[StaticFinding, ...], custom_versions: dict[str, str]
+) -> None:
+    # Validate absent findings too. Their versions cannot be recovered from the
+    # current scan, and a stale identity must never count as a resolution.
+    versions = {rule.id: rule.version for rule in RULES.values()}
+    for finding in findings:
+        expected = versions.get(finding.rule_id, custom_versions.get(finding.rule_id))
+        if finding.fingerprint_version != FINGERPRINT_VERSION or finding.rule_version != expected:
+            raise ValueError("Finding requires explicit migration/review for this ruleset")
 
 
 def create_baseline(
@@ -34,7 +46,9 @@ def create_baseline(
         raise ValueError("A baseline requires full scan scope")
     if response.status != "ok":
         raise ValueError("Incomplete analysis cannot be accepted as a baseline")
+    _require_current_findings(response.findings, response.custom_rule_versions)
     return Baseline(
+        ruleset_version=RULESET_VERSION,
         fingerprint_version=FINGERPRINT_VERSION,
         custom_rule_versions=response.custom_rule_versions,
         revision=revision,
@@ -55,9 +69,10 @@ def compare(
         baseline.custom_rule_versions != response.custom_rule_versions
         or baseline.ruleset_version != RULESET_VERSION
         or baseline.fingerprint_version != FINGERPRINT_VERSION
-        or any(f.fingerprint_version != FINGERPRINT_VERSION for f in baseline.findings)
     ):
         raise ValueError("Baseline requires explicit migration/review for this ruleset")
+    _require_current_findings(baseline.findings, baseline.custom_rule_versions)
+    _require_current_findings(response.findings, response.custom_rule_versions)
     old = {f.finding_id: f for f in baseline.findings}
     if len(old) != len(baseline.findings):
         raise ValueError("Duplicate baseline identity")
