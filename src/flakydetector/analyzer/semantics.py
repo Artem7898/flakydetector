@@ -26,6 +26,7 @@ CLIENTS = {
     "requests.sessions.Session",
     "aiohttp.ClientSession",
 }
+CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WSGITransport"}
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
@@ -182,6 +183,31 @@ def enrich_patterns(
         def call_type(call: ast.Call, state: State) -> str:
             name = resolve(call.func, {**aliases, **state.types})
             return name
+
+        def binding(value: ast.expr, state: State) -> tuple[str, bool]:
+            """Resolve the RHS before replacing any of its targets."""
+            if isinstance(value, ast.Name):
+                return state.types.get(value.id, ""), value.id in state.controlled
+            if not isinstance(value, ast.Call):
+                return "", False
+            constructor = call_type(value, state)
+            if constructor not in CLIENTS:
+                return constructor, False
+            transport = next((kw.value for kw in value.keywords if kw.arg == "transport"), None)
+            if isinstance(transport, ast.Call):
+                return constructor, call_type(transport, state) in CONTROLLED_TRANSPORTS
+            if isinstance(transport, ast.Name):
+                return constructor, state.types.get(transport.id) in CONTROLLED_TRANSPORTS
+            return constructor, False
+
+        def bind(name: str, rhs: tuple[str, bool], state: State) -> None:
+            kind, controlled = rhs
+            state.types.pop(name, None)
+            state.controlled.discard(name)
+            if kind:
+                state.types[name] = kind
+            if controlled:
+                state.controlled.add(name)
 
         def inspect(expr: ast.AST, state: State) -> None:
             if isinstance(expr, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
@@ -359,29 +385,9 @@ def enrich_patterns(
                     continue
                 if isinstance(st, (ast.With, ast.AsyncWith)):
                     for item in st.items:
-                        if isinstance(item.context_expr, ast.Call) and isinstance(
-                            item.optional_vars, ast.Name
-                        ):
-                            constructor = call_type(item.context_expr, state)
-                            state.types[item.optional_vars.id] = constructor
-                            if constructor in CLIENTS:
-                                transport = next(
-                                    (
-                                        k.value
-                                        for k in item.context_expr.keywords
-                                        if k.arg == "transport"
-                                    ),
-                                    None,
-                                )
-                                if isinstance(transport, ast.Call) and call_type(
-                                    transport, state
-                                ) in {
-                                    "httpx.MockTransport",
-                                    "httpx.ASGITransport",
-                                    "httpx.WSGITransport",
-                                }:
-                                    state.controlled.add(item.optional_vars.id)
                         inspect(item.context_expr, state)
+                        if isinstance(item.optional_vars, ast.Name):
+                            bind(item.optional_vars.id, binding(item.context_expr, state), state)
                     state = block(st.body, state)
                     continue
                 if isinstance(st, (ast.Assign, ast.AnnAssign)):
@@ -389,13 +395,12 @@ def enrich_patterns(
                     targets = st.targets if isinstance(st, ast.Assign) else [st.target]
                     if value is not None:
                         inspect(value, state)
+                        rhs = binding(value, state)
                         for t in targets:
                             if isinstance(t, ast.Name):
-                                state.types.pop(t.id, None)
-                                state.controlled.discard(t.id)
+                                bind(t.id, rhs, state)
                                 if isinstance(value, ast.Call):
-                                    name = call_type(value, state)
-                                    state.types[t.id] = name
+                                    name = rhs[0]
                                     if name in {
                                         "asyncio.create_task",
                                         "asyncio.ensure_future",
@@ -404,35 +409,6 @@ def enrich_patterns(
                                         state.pending[t.id] = (value, "orphan_task")
                                     if name in RANDOM_CALLS and (not state.seeded):
                                         state.random_values.add(t.id)
-                                    if name in CLIENTS:
-                                        transport = next(
-                                            (
-                                                k.value
-                                                for k in value.keywords
-                                                if k.arg == "transport"
-                                            ),
-                                            None,
-                                        )
-                                        controlled = (
-                                            isinstance(transport, ast.Call)
-                                            and call_type(transport, state)
-                                            in {
-                                                "httpx.MockTransport",
-                                                "httpx.ASGITransport",
-                                                "httpx.WSGITransport",
-                                            }
-                                            or (
-                                                isinstance(transport, ast.Name)
-                                                and state.types.get(transport.id)
-                                                in {
-                                                    "httpx.MockTransport",
-                                                    "httpx.ASGITransport",
-                                                    "httpx.WSGITransport",
-                                                }
-                                            )
-                                        )
-                                        if controlled:
-                                            state.controlled.add(t.id)
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"
