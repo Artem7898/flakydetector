@@ -21,3 +21,104 @@ it may fail deterministically. A naive timestamp or UUID is not automatically an
 Impact analysis returns reasoned affected edges and falls back to a wider/full scan for unknown
 helpers/dynamic dependencies/deletions. It is not an authoritative test-selection oracle.
 The included synthetic corpus exercises selected rules; it is not independently labeled research.
+
+## Catalog
+
+These are review prompts. Use the corpus measurements to inspect
+individual examples and gaps. The rule version tracks matching semantics.
+
+### FD-NET-001
+
+External network boundary (v1.0.0).
+
+### FD-NET-002
+
+Client transport is not controlled by a supported boundary (v1.0.0).
+
+### FD-TIME-001
+
+Fixed time delay (v1.0.0).
+
+### FD-TIME-002
+
+Wall-clock dependency (v1.0.0).
+
+### FD-TIME-003
+
+Polling uses a wall-clock deadline (v1.0.0).
+
+### FD-ASYNC-001
+
+Time-based async waiting (v1.0.0).
+
+### FD-ASYNC-002
+
+Concurrent scheduling (advisory) (v1.0.0).
+
+### FD-ASYNC-003
+
+Task completion is not guaranteed (v1.0.0).
+
+### FD-STATE-001
+
+Module-level state mutation (v1.0.0).
+
+### FD-FIXTURE-001
+
+Shared mutable fixture state (v1.0.0).
+
+### FD-DB-001
+
+Shared database fixture without resolved reset (v1.0.0).
+
+### FD-CACHE-001
+
+Fixed cache key written by a test (v1.0.0).
+
+### FD-FS-001
+
+File acquisition without a supported context (v1.0.0).
+
+### FD-FS-002
+
+Literal shared write path (v1.0.0).
+
+### FD-ENV-001
+
+Working directory mutation without resolved restore (v1.0.0).
+
+### FD-ENV-002
+
+Environment mutation without resolved restore (v1.0.0).
+
+### FD-ENV-003
+
+Process locale or timezone mutation (v1.0.0).
+
+### FD-ORDER-001
+
+Known set iteration (legacy feature name) (v1.0.0).
+
+### FD-ORDER-002
+
+Ordered assertion from an unordered set (v1.0.0).
+
+### FD-RANDOM-001
+
+Assertion depends on an uncontrolled random draw (v1.0.0).
+
+### FD-PRECISION-001
+
+Exact floating-point assertion (v1.0.0).
+
+### FD-MAINT-001
+
+High branch complexity (v1.0.0).
+
+### FD-CONCURRENCY-001
+
+Background worker without guaranteed join (v1.0.0).
+
+### FD-POLL-001
+
+Polling relies on fixed sleep (v1.0.0).

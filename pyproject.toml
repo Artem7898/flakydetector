@@ -72,7 +72,7 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = ["src"]
+include = ["src", "scripts/check_docs_links.py", "scripts/check_coverage.py"]
 reportMissingTypeStubs = false
 
 [tool.pytest.ini_options]
@@ -89,4 +89,5 @@ branch = true
 patch = ["subprocess"]
 
 [tool.coverage.report]
-fail_under = 80
+precision = 2
+fail_under = 84.42
