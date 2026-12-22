@@ -86,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "deleted": db.prune(
                             workspace=args.workspace,
+                            repo=args.repo,
                             older_than=datetime.now(UTC) - timedelta(days=args.retention_days),
                         ),
                     },

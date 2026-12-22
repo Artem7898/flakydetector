@@ -154,18 +154,32 @@ class EvidenceStore:
                 last_cursor = event_cursor
         return events, None
 
-    def prune(self, *, workspace: str, older_than: datetime, now: datetime | None = None) -> int:
+    def prune(
+        self,
+        *,
+        workspace: str,
+        older_than: datetime,
+        repo: str | None = None,
+        now: datetime | None = None,
+    ) -> int:
+        """Prune a repository. Omitting repo preserves the workspace-wide library API."""
         now = now or datetime.now(UTC)
         if older_than.tzinfo is None or older_than > now:
             raise ValueError("Invalid retention boundary")
+        scope = (workspace, older_than.astimezone(UTC).isoformat(), repo, repo)
         with self.connection() as db:
-            cursor = db.execute(
-                "DELETE FROM execution_events WHERE workspace=? AND ended_at<?",
-                (workspace, older_than.astimezone(UTC).isoformat()),
-            )
-            count = cursor.rowcount
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
-                "DELETE FROM event_payload_hashes WHERE workspace=? AND event_id NOT IN (SELECT event_id FROM execution_events WHERE workspace=?)",
-                (workspace, workspace),
+                """
+                DELETE FROM event_payload_hashes WHERE workspace=? AND event_id IN (
+                    SELECT event_id FROM execution_events
+                    WHERE workspace=? AND ended_at<? AND (? IS NULL OR repo=?)
+                )
+                """,
+                (workspace, *scope),
             )
-            return count
+            cursor = db.execute(
+                "DELETE FROM execution_events WHERE workspace=? AND ended_at<? AND (? IS NULL OR repo=?)",
+                scope,
+            )
+            return cursor.rowcount
