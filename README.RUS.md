@@ -6,22 +6,31 @@ FlakyDetector ищет статические риски в Python-тестах 
 Объяснение причины в обоих случаях требует дополнительных данных.
 
 **Кандидат 0.3.0** · Artem Alimpiev · [English](README.md) ·
-[Документация с поиском](https://flakydetector.readthedocs.io/en/latest/) ·
-[Переход на 0.3.0](docs/MIGRATION_0.3.0.md) · [Аудит](docs/AUDIT.md)
+[Переход на 0.3.0](docs/ru/MIGRATION_0.3.0.md) · [Участие в проекте](CONTRIBUTING.md)
 
-[![Пример разбора статического риска](assets/dashboard.png)](https://youtu.be/xh7w1dCKVEU)
+[Быстрый запуск](#быстрый-запуск) · [Руководство по интерфейсу](docs/ru/GUIDE.md) ·
+[Повторный аудит](docs/ru/REVIEW.md) · [Документация в репозитории](docs/ru/index.md)
+
+**Read the Docs** · [Русский](https://flakydetector.readthedocs.io/en/latest/ru/) ·
+[English](https://flakydetector.readthedocs.io/en/latest/)
+
+[![Пример разбора статического риска](assets/dashboard.png)](docs/ru/GUIDE.md)
+
+В [пошаговом руководстве](docs/ru/GUIDE.md) разберите лишнее ожидание, затем
+импортируйте [пример записи](docs/_static/receipt.jsonl) и сравните две попытки.
+[Раннее демо на YouTube](https://youtu.be/xh7w1dCKVEU) · [Сборка документации](docs/ru/readthedocs.md)
 
 ## Дополнительные возможности
 
-- [История CI](docs/CI_HISTORY.md) объединяет успешные и неуспешные задания GitHub Actions.
+- [История CI](docs/ru/CI_HISTORY.md) объединяет успешные и неуспешные задания GitHub Actions.
   Отдельный эксперимент повторяет изменённые тесты в PR. Итоги JUnit из GitLab,
   Node.js и других систем хранятся отдельно от фаз pytest.
-- [Фоновый расчёт](docs/OPERATIONS.md) показывает стоимость повторов, долю первых
+- [Фоновый расчёт](docs/ru/OPERATIONS.md) показывает стоимость повторов, долю первых
   и итоговых сбоев. Там же описаны рекомендации карантина, отзыв автоматических
   исключений и отдельный анализатор JavaScript и TypeScript с отчётом SARIF.
-- [Уведомления и сборки](docs/DELIVERY.md) описывает очередь для Jira и Slack
+- [Уведомления и сборки](docs/ru/DELIVERY.md) описывает очередь для Jira и Slack
   и проверку происхождения ZIP, wheel, sdist и двух ведомостей компонентов.
-- [Оценка качества](docs/EVALUATION.md) охватывает независимую разметку, калибровку
+- [Оценка качества](docs/ru/EVALUATION.md) охватывает независимую разметку, калибровку
   на отдельной выборке, парные запуски одобренных исправлений и поиск по проверенным случаям.
 
 По умолчанию новые действия выключены. Эксперименты не заменяют полную регрессию.
@@ -63,6 +72,19 @@ npm run dev
 доступа. Используйте один workspace на экземпляр сервера. Изолируйте независимые
 проекты на уровне файловой системы и сети. См. [SECURITY.md](SECURITY.md).
 
+## Запуск через Docker
+
+```bash
+export FLAKY_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+docker compose up --build
+```
+
+Интерфейс и API доступны по адресу `http://127.0.0.1:8001`. Введите в интерфейсе
+значение `FLAKY_API_TOKEN` из локального окружения. Храните его вне Git.
+Compose включает авторизацию, публикует порт только на локальном адресе и использует
+корневую файловую систему только для чтения. Для удалённого доступа нужны TLS и профиль
+`shared`. Для разных доверенных групп разверните отдельные экземпляры.
+
 ## Отчёты, CI и базовая линия
 
 ```bash
@@ -102,8 +124,8 @@ flakydetector . --write-baseline /tmp/base.json --revision "$(git rev-parse HEAD
 flakydetector . --baseline /tmp/base.json --baseline-revision "$BASE_SHA" --new-only
 ```
 
-См. [GitHub Action](docs/SARIF_ACTION.md), [GitLab CI](.gitlab-ci.yml),
-[pre-commit](.pre-commit-hooks.yaml) и [пример локального правила](docs/MIGRATION_0.3.0.md).
+См. [GitHub Action](docs/ru/SARIF_ACTION.md), [GitLab CI](.gitlab-ci.yml),
+[pre-commit](.pre-commit-hooks.yaml) и [пример локального правила](docs/ru/MIGRATION_0.3.0.md).
 Пользовательские правила подключаются в доверенном Python-процессе.
 
 ## Запись и просмотр запусков
@@ -113,7 +135,7 @@ flakydetector . --baseline /tmp/base.json --baseline-revision "$BASE_SHA" --new-
 отвечает владелец тестового стенда.
 
 ```bash
-uv run --frozen pytest tests/unit --flaky-trail --flaky-trail-db /tmp/events.db \
+uv run --frozen pytest tests/unit --flaky-trail --flaky-trail-db=/tmp/events.db \
   --flaky-trail-repo owner/project --flaky-trail-workspace local \
   --flaky-trail-env controlled-services-v1 --flaky-trail-image runner-image-v1 \
   --flaky-trail-seed-id fixed-seeds-v1
@@ -158,15 +180,41 @@ flowchart LR
 `no_known_risk` означает отсутствие известных сигналов в проверенной области.
 Стабильность теста этим не установлена. Динамические фикстуры, подмены и
 непрямые вызовы могут остаться незамеченными. Повторные попытки зависимы.
-[Метрики 24 правил](docs/RULE_METRICS.md) получены на 108 синтетических примерах
+[Метрики 24 правил](docs/ru/RULE_METRICS.md) получены на 108 синтетических примерах
 разработки. Они не дают оценки точности на независимых проектах.
 
 Обновляйте обе части приложения вместе. После перезапуска проверьте версию
 0.3.0 в шапке, `/health` и OpenAPI. Схемы анализа и признаков сохраняют
 номер 3.0.0. Для обучения соберите новые наблюдения с версией 4 сведений об
-условиях запуска и проверьте их по [протоколу](docs/BENCHMARK.md). Старые
+условиях запуска и проверьте их по [протоколу](docs/ru/BENCHMARK.md). Старые
 журналы остаются доступны для чтения. В них разные seed, образы и условия
 эксперимента могли попасть в одну группу.
 
-[Запуск Docker](README.md#combined-container) · [Проверка ZIP](README.md#verify-the-candidate) ·
+## Проверка сборки
+
+Используйте один ZIP для обеих версий Python. CI собирает документацию на английском и
+русском, проверяет локальные ссылки, покрытие кода и зависимости. Отдельно создаются
+две ведомости CycloneDX. Для прокси с собственным сертификатом см.
+[настройку сборки](docs/ru/MIGRATION_0.3.0.md).
+
+```bash
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+uv run --frozen pyright
+uv run --frozen pytest -q --cov=flakydetector
+uv run --frozen python scripts/validate_sarif.py
+(cd dashboard_frontend && REQUIRE_RENDER_TESTS=1 npm test && npm run build)
+python scripts/build_release.py --output artifacts/flakydetector-0.3.0.zip
+python scripts/check_release.py artifacts/flakydetector-0.3.0.zip
+python scripts/verify_release.py artifacts/flakydetector-0.3.0.zip \
+  --output artifacts/verification --python 3.12
+```
+
+Для Python 3.13 повторите последнюю команду с отдельной выходной папкой и
+`--python 3.13`. Отдельная матрица запускает pytest с xdist и rerunfailures без пропусков.
+Проверка SARIF использует официальную схему OASIS и сверяет её хеш. Для автономной
+проверки укажите локальную копию через `--schema`. Загрузку в Code Scanning проверяйте
+отдельно. Архивные отчёты относятся только к указанным в них ревизиям.
+
+[Матрица возможностей](docs/ru/CAPABILITY_MATRIX.md) · [Исторический аудит](docs/ru/AUDIT.md) ·
 [Участие в проекте](CONTRIBUTING.md) · [История изменений](CHANGELOG.md)
