@@ -21,9 +21,6 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
   const [pending, setPending] = useState(false);
   const [selected, setSelected] = useState(null);
   const [quarantine, setQuarantine] = useState([]);
-  const [owner, setOwner] = useState('');
-  const [issue, setIssue] = useState('');
-  const [reason, setReason] = useState('');
   const controller = useRef(null);
   const generation = useRef(0);
   function clearHistory() {
@@ -39,9 +36,6 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     clearHistory();
     setError(null);
     setPending(false);
-    setOwner('');
-    setIssue('');
-    setReason('');
   }
   useEffect(() => {
     reset();
@@ -138,15 +132,25 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
     selected?.status === 'detected' &&
     selected.nodeid !== '<session>' &&
     chosenAttempt?.complete &&
+    chosenAttempt.nodeid === selected.nodeid &&
     selected.monitor !== 'static_risk_only';
-  async function quarantineSelected() {
+  async function quarantineSelected({owner, issue, reason}) {
     if (!eligible || !owner.trim() || !issue.trim() || reason.trim().length < 10) {
       setError('Select observed test evidence and provide owner, issue and a reason (10+ characters).');
       return;
     }
     if (
       !window.confirm(
-        t('Create a 7-day quarantine? Tests must continue running; evidence and outcomes are not changed.'),
+        [
+          t('Create a 7-day quarantine? Tests must continue running; evidence and outcomes are not changed.'),
+          repo,
+          chosenAttempt.nodeid,
+          chosenAttempt.provenance.source_hash,
+          chosenAttempt.provenance.revision,
+          owner,
+          issue,
+          reason,
+        ].join('\n'),
       )
     )
       return;
@@ -395,21 +399,20 @@ export default function Observed({workspace, token, staticAnalysis = null}) {
             <details>
               <summary>{t('Governed quarantine')}</summary>
               <p>{t('Exact node ID and source hash · 7-day TTL · explicit approval. Tests continue to run.')}</p>
-              <label>
-                {t('Owner')}
-                <input value={owner} onChange={(e) => setOwner(e.target.value)} />
-              </label>
-              <label>
-                {t('Issue')}
-                <input value={issue} onChange={(e) => setIssue(e.target.value)} />
-              </label>
-              <label>
-                {t('Reason')}
-                <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-              </label>
-              <button className="secondary" disabled={pending} onClick={quarantineSelected}>
-                {t('Create quarantine…')}
-              </button>
+              <p className="hash">
+                {repo} · {chosenAttempt.nodeid} · {chosenAttempt.provenance.source_hash}
+              </p>
+              <QuarantineFields
+                key={JSON.stringify([
+                  workspace,
+                  repo,
+                  chosenAttempt.nodeid,
+                  chosenAttempt.provenance.source_hash,
+                  chosenAttempt.provenance.revision,
+                ])}
+                pending={pending}
+                onCreate={quarantineSelected}
+              />
             </details>
           )}
           <h3>{t('Quarantine ownership')}</h3>
@@ -531,5 +534,33 @@ function DailyTrend({days, calls = false}) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// A different target gets a fresh draft. Successful submissions reload the history,
+// unmounting these fields even if the same observation is selected again.
+function QuarantineFields({pending, onCreate}) {
+  const {t} = useLocale();
+  const [owner, setOwner] = useState('');
+  const [issue, setIssue] = useState('');
+  const [reason, setReason] = useState('');
+  return (
+    <>
+      <label>
+        {t('Owner')}
+        <input value={owner} onChange={(e) => setOwner(e.target.value)} />
+      </label>
+      <label>
+        {t('Issue')}
+        <input value={issue} onChange={(e) => setIssue(e.target.value)} />
+      </label>
+      <label>
+        {t('Reason')}
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <button className="secondary" disabled={pending} onClick={() => onCreate({owner, issue, reason})}>
+        {t('Create quarantine…')}
+      </button>
+    </>
   );
 }

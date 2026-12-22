@@ -13,6 +13,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import uuid4
 
 
 def demo_events() -> bytes:
@@ -62,6 +63,71 @@ def demo_events() -> bytes:
     return "\n".join(rows).encode()
 
 
+def quarantine_demo(page) -> str:
+    """Exercise the actual form on two different test identities with isolated event IDs."""
+    from playwright.sync_api import expect
+
+    repo = f"demo/quarantine-{uuid4().hex[:12]}"
+    events = []
+    for label in ("A", "B"):
+        for raw in demo_events().splitlines():
+            row = json.loads(raw)
+            row.update(
+                repo=repo,
+                invocation_id=f"invocation-{label}",
+                event_id=f"{repo}:{label}:{row['sequence']}",
+                nodeid=f"test_demo.py::test_{label}",
+            )
+            row["provenance"]["source_hash"] = label.lower() * 64
+            events.append(json.dumps(row))
+    page.get_by_label("Import execution history (.jsonl)").set_input_files(
+        {
+            "name": "pair.jsonl",
+            "mimeType": "application/jsonl",
+            "buffer": "\n".join(events).encode(),
+        }
+    )
+    expect(page.get_by_role("textbox", name="Repository identity")).to_have_value(repo)
+    rows = page.locator(".monitor-row.detected").filter(has_text="pass_on_retry")
+    first = rows.filter(has_text="test_A")
+    second = rows.filter(has_text="test_B")
+    first.click()
+    page.get_by_text("Governed quarantine", exact=True).click()
+    fields = [
+        page.get_by_role("textbox", name=name, exact=True) for name in ("Owner", "Issue", "Reason")
+    ]
+    for field, text in zip(fields, ["team-A", "issue-A", "Investigate test_A"], strict=True):
+        field.fill(text)
+    second.click()
+    summary = page.get_by_text("Governed quarantine", exact=True)
+    if not fields[0].is_visible():
+        summary.click()
+    for field in fields:
+        expect(field).to_have_value("")
+    for field, text in zip(fields, ["team-B", "issue-B", "Investigate test_B"], strict=True):
+        field.fill(text)
+    confirmations = []
+
+    def approve(dialog):
+        confirmations.append(dialog.message)
+        dialog.accept()
+
+    page.once("dialog", approve)
+    page.get_by_role("button", name="Create quarantine…").click()
+    if not confirmations or not all(
+        value in confirmations[0] for value in (repo, "test_demo.py::test_B", "b" * 64)
+    ):
+        raise AssertionError("Confirmation omitted the exact quarantine target")
+    entry = page.locator(".observed-panel article.notice")
+    expect(entry).to_contain_text("test_demo.py::test_B")
+    expect(entry).to_contain_text("issue-B")
+    second.click()
+    summary.click()
+    for field in fields:
+        expect(field).to_have_value("")
+    return repo
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8001")
@@ -78,7 +144,7 @@ def main() -> None:
     parser.add_argument(
         "--runtime-demo",
         action="store_true",
-        help="Write six synthetic events into an isolated local test database and verify metrics.",
+        help="Write synthetic events and quarantine entries to an isolated local test database.",
     )
     args = parser.parse_args()
     if args.runtime_demo and args.runtime_repo:
@@ -232,6 +298,8 @@ def main() -> None:
                     )
                     expect(metrics.locator("dd").nth(2)).to_have_text("1")
                     checks.append("failed-refresh-and-idempotent-reimport")
+                    quarantine_demo(page)
+                    checks.append("quarantine-target-and-draft-reset")
                 if args.runtime_repo:
                     repo.fill(args.runtime_repo)
                     page.get_by_role("button", name="Load history", exact=True).click()
