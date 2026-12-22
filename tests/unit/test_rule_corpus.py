@@ -50,3 +50,18 @@ def test_incomplete_case_withholds_accuracy_for_affected_rule():
     assert score["analysis_coverage"] == 0.5
     assert score["precision"] is score["recall"] is None
     assert report["precision"] is report["recall"] is None
+
+
+def test_published_catalog_and_measurements_match_the_evaluator():
+    docs = Path(__file__).parents[2] / "docs"
+    catalog = (docs / "RULES.md").read_text()
+    for rule in RULES.values():
+        assert f"### {rule.id}\n\n{rule.title} (v{rule.version})." in catalog
+    page = (docs / "RULE_METRICS.md").read_text()
+    report = evaluate_corpus(audit_controls(), independent=False)
+    assert report["dataset_hash"] in page
+    assert report["ruleset_version"] in page
+    for rule_id, score in report["by_rule"].items():
+        matrix = "/".join(str(score[key]) for key in ("tp", "fp", "fn", "tn"))
+        row = next(line for line in page.splitlines() if line.startswith(f"| {rule_id} |"))
+        assert row.endswith(f"| {matrix} | {score['precision']:.2f} | {score['recall']:.2f} |")
