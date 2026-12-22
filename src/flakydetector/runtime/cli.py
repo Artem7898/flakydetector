@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from flakydetector.governance.lifecycle import LifecycleStore
 from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore, applies
 from flakydetector.intelligence.metrics import change_points, reliability_metrics
 from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
@@ -169,7 +170,11 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": "1",
             "observations": [o.model_dump(mode="json") for o in observations],
             "attempts": [a.model_dump(mode="json") for a in attempts_from_events(events)],
-            "metrics": reliability_metrics(events, quarantine=entries),
+            "metrics": reliability_metrics(
+                events,
+                quarantine=entries,
+                lifecycle=LifecycleStore(db).list(args.workspace, args.repo),
+            ),
             "change_points": change_points(events),
         }
         exit_code = 0

@@ -128,3 +128,43 @@ def test_offline_import_rejects_wrong_repository_and_oversized_lines(tmp_path):
     assert command(db, "ingest", str(source)) == 2
     source.write_text(row.model_dump_json() + " " * (256 * 1024))
     assert command(db, "ingest", str(source)) == 2
+
+
+def test_cli_and_http_agree_on_repository_lifecycle(tmp_path, capsys):
+    from flakydetector.governance.lifecycle import LifecycleEvent, LifecycleStore
+    from tests.integration.test_event_storage_limits import new_client
+
+    db = tmp_path / "ledger.db"
+    store = LifecycleStore(EvidenceStore(db))
+    opened = LifecycleEvent(
+        event_id="open",
+        workspace="local",
+        repo="a/b",
+        finding_id="a" * 64,
+        kind="opened",
+        at=datetime.now(UTC) - timedelta(hours=1),
+        actor="maintainer",
+    )
+    store.append(
+        opened.model_copy(update={"event_id": "elsewhere", "repo": "c/d"}), actor=opened.actor
+    )
+    with new_client(db) as client:
+        for kind, unresolved, seconds in [(None, 0, None), ("opened", 1, None), ("fixed", 0, 600)]:
+            if kind:
+                event = opened.model_copy(
+                    update={
+                        "event_id": kind,
+                        "kind": kind,
+                        "at": opened.at + timedelta(seconds=seconds or 0),
+                    }
+                )
+                store.append(event, actor=event.actor)
+            assert command(db, "report") == 0
+            local = json.loads(capsys.readouterr().out)["metrics"]
+            remote = client.get("/api/v1/stats/a/b").json()["metrics"]
+            assert local["unresolved_count"] == remote["unresolved_count"] == unresolved
+            assert (
+                local["median_time_to_fix_seconds"]
+                == remote["median_time_to_fix_seconds"]
+                == seconds
+            )
