@@ -86,15 +86,14 @@ def policy_exit(
 ) -> int:
     if response.status != "ok":
         return 2
-    if fail_on == "none":
-        return 0
-    rank = SEVERITY_RANK[FlakySeverity(fail_on)]
     return int(
-        any(
-            (
-                SEVERITY_RANK[f.severity] >= rank
-                and (not new_only or f.baseline_state in {"new", "worsened"})
-                for f in response.findings
-            ),
-        ),
+        any(violates_policy(f, fail_on=fail_on, new_only=new_only) for f in response.findings)
+    )
+
+
+def violates_policy(finding: StaticFinding, *, fail_on: str, new_only: bool) -> bool:
+    return (
+        fail_on != "none"
+        and SEVERITY_RANK[finding.severity] >= SEVERITY_RANK[FlakySeverity(fail_on)]
+        and (not new_only or finding.baseline_state in {"new", "worsened"})
     )
