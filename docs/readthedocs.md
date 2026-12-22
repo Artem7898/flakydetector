@@ -4,6 +4,21 @@ The documentation is Sphinx with MyST Markdown and the Furo theme. Version label
 come from `pyproject.toml`, without importing application modules or loading an ML
 model. Build warnings and unresolved internal references fail the build.
 
+## One project, two languages
+
+The English site stays under [the existing latest URL](https://flakydetector.readthedocs.io/en/latest/).
+The second Sphinx build places the [Russian site](https://flakydetector.readthedocs.io/en/latest/ru/)
+inside that version. The switch at the top of each page opens its counterpart, including
+nested history pages. Each language has an independent search index and navigation.
+Relative URLs also work in a pull request preview or an unpacked HTML archive.
+Both versions share subtitle files and the sample recording. The online build
+contains the written walkthrough. The optional offline player uses a local MP4.
+
+The hosted HTML builder creates the English tree first. The `post_build` job in
+`.readthedocs.yaml` builds `docs/ru` into `$READTHEDOCS_OUTPUT/html/ru` using the same
+environment. No separate translation project is required. A native `/ru/latest/` route would
+require an additional Read the Docs translation project and is outside this configuration.
+
 ## Build locally
 
 From the repository root, with Python 3.12 or 3.13 and uv installed:
@@ -11,6 +26,8 @@ From the repository root, with Python 3.12 or 3.13 and uv installed:
 ```bash
 uv sync --locked --no-dev --extra docs
 uv run --frozen python -m sphinx -n -W --keep-going -b html docs docs/_build/html
+uv run --frozen python -m sphinx -n -W --keep-going -b html docs/ru docs/_build/html/ru
+uv run --frozen python scripts/check_docs_links.py docs/_build/html
 ```
 
 For the same requirements-file installation used on Read the Docs, use a separate
@@ -21,11 +38,20 @@ RTD_VENV="$(mktemp -d)/venv"
 python3.12 -m venv "$RTD_VENV"
 "$RTD_VENV/bin/python" -m pip install -r docs/requirements.txt
 "$RTD_VENV/bin/python" -m sphinx -n -W --keep-going -b html docs docs/_build/rtd
+"$RTD_VENV/bin/python" -m sphinx -n -W --keep-going -b html docs/ru docs/_build/rtd/ru
 ```
 
 A successful local build does not prove that the hosted project's repository
 integration, default branch or version settings are correct. Verify its build log
 and source commit as well.
+
+## Optional offline video
+
+For a personal copy, add `-A local_video=1` to both Sphinx commands, copy the
+guide MP4 to `docs/_build/html/_static/guide.mp4` and run the link check.
+Serve the resulting directory over local HTTP with support for byte ranges
+to seek and switch captions. The video itself is distributed separately.
+The normal Read the Docs build has no dependency on a video host.
 
 ## Dependencies and reproducibility
 
@@ -58,7 +84,7 @@ through the Read the Docs Community dashboard. Keep these settings aligned:
 | Default documentation version | `latest` |
 | Configuration file | `.readthedocs.yaml` at the repository root |
 | Python / OS | Python 3.12 / Ubuntu 24.04, specified in YAML |
-| Sphinx configuration | `docs/conf.py` |
+| Sphinx configuration | `docs/conf.py` and `docs/ru/conf.py` |
 | Pull request builds | Enabled after configuring the GitHub integration |
 
 Use the official GitHub integration for automatic builds. A GitHub Actions job
@@ -86,7 +112,7 @@ Do not delete Git tags or hosted versions as part of these documentation changes
 from the extracted final ZIP on each Python CI matrix entry. A documentation
 failure therefore fails the existing `CI gate`; no branch protection is removed.
 
-All source pages are in the root `toctree`. Historical raw build logs and the
+Each language has its own root `toctree`. Add a corresponding page and navigation entry in both languages. The three former Russian URLs have compatibility redirects. Historical raw build logs and the
 requirements file are explicitly excluded from page parsing, not suppressed as
 warnings. The logs remain unmodified in the source tree.
 

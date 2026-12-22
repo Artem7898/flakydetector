@@ -75,8 +75,12 @@ python -m "$study" --output observation.jsonl observe --cases one-case.jsonl \
 
 Each row needs five or more distinct, compatible first attempts, exact source and file
 hashes, a clean revision, the same environment and dates within the window. The CI
-registry maps jobs to canonical workflow IDs. Only complete jobs in workflow attempt
-one can contribute. Identical shard duplicates collapse and conflicting outcomes fail.
+registry maps jobs to canonical workflow IDs. Only jobs marked complete in workflow attempt
+one can contribute. The evaluator reads the stored job status. It does not
+recheck event retention or pending imports. Confirm that `history ... status`
+reports `coverage.is_complete=true` on the same database at export time.
+
+Identical shard duplicates collapse and conflicting outcomes fail.
 Local runs with duplicate IDs fail. Missing first outcomes, skips, retries and excluded
 jobs contribute no successes or failures. Keep the ignored counts. Analyze mixed
 outcomes against all-pass observations and report always-failing cases separately.
@@ -98,6 +102,7 @@ python -m "$model" evaluate --study development.jsonl --candidate v1.cbm \
   --holdout holdout.jsonl --report evaluation.json
 ```
 
+Each split must contain both outcome classes after excluding always-failing cases.
 Training fits CatBoost on train, uses validation for early stopping and fits a logistic
 mapping on a separate calibration split with at least 20 observations per class.
 Set the threshold using only development data and freeze the model and sidecar before
@@ -145,8 +150,10 @@ python -m "$repair" --output proposal.json propose --source "$SOURCE" \
 ```
 
 The local proposal records the original revision, evidence IDs, file hashes and diff
-digest. The AST filter rejects edits outside the selected test, changed assertions,
-control flow and common skip or retry constructs. A reviewer must check behavior,
+digest. The AST filter rejects structural edits outside the selected test,
+changes to recognized assertions and control-flow constructs, and common skip
+or retry calls. It does not compare comments or formatting. A reviewer must
+check behavior,
 fixtures, aliases and dependencies for hidden weakening. In a separate disposable
 checkout at the base SHA, inspect the patch, run `git apply --check candidate.patch`,
 then apply and commit only the approved change under normal project controls. Compare
@@ -190,9 +197,10 @@ python -m "$repair" --output receipt.json verify --plan plan.json "${trials[@]}"
 ```
 
 Verification compares complete first outcomes, collection order and recorded contexts
-within each pair. Skips, retries, incomplete executions, unexpected exit codes and
-over 10,000 events per cell block a usable trial. Missing cells, incomparable pairs or
-fewer than five reproduced baseline failures yield `insufficient_evidence` (exit 2).
+within each pair. Skips, retries, incomplete executions and unexpected exit codes
+block a usable trial. Each cell is limited to 10,000 events and 4,000,000 stored
+JSON bytes. Missing cells, incomparable pairs or fewer than five reproduced
+baseline failures yield `insufficient_evidence` (exit 2).
 Verification requires all non-target regressions to pass and all patched target runs
 to pass, with at least the planned absolute failure-rate reduction. A failed criterion
 yields `rejected` (exit 1). A `verified` receipt (exit 0) covers only this matrix.

@@ -31,11 +31,11 @@ attestations, not proof all hidden state is controlled. Retries are not independ
 |---|---|
 | pass_on_retry | Complete failed attempt followed by pass in one invocation under comparable context |
 | intermittent_same_commit | Pass/fail in separate runs for the same nodeid/revision/comparable context |
-| failure_rate_window | Failure rate among terminal outcomes of attempt 1 with minimum exposure. Consistent failures can also trigger this monitor |
-| order_permutation | Explicit controlled order experiment, repeated outcomes per treatment; the order projection is not a global relaxation |
-| worker_specific | Controlled image experiment, same-test exposure and descriptive Wilson separation; exploratory environment association |
-| timeout_variance | Sufficient durations and timeout evidence; low-confidence timing pressure, not cause |
-| infra_blast_radius | At least five tests and correlated failures; without trusted external corroboration only a suspected incident |
+| failure_rate_window | Failure rate among terminal outcomes of attempt 1. Defaults require 10–20 comparable first attempts and a rate above 20%. Consistent failures can also trigger this monitor |
+| order_permutation | Controlled order experiment with at least three runs per order, all first attempts passing for one order and failing for another. Only this comparison ignores collection order |
+| worker_specific | Controlled image experiment with the same test in at least ten runs per image and a gap greater than 0.05 between Wilson intervals. This association is exploratory |
+| timeout_variance | At least three timeouts in the latest ten first attempts and a median duration above twice the previous ten’s median (floor 1 ms). Low-confidence timing signal without a causal conclusion |
+| infra_blast_radius | At least five distinct failing tests and failures in at least 80% of complete first attempts in one recorded run. Without trusted external corroboration this is only a suspected incident |
 | static_risk_only | Static findings without comparable history; risk_detected, not observed flaky behavior |
 
 Extended thresholds are deterministic implementation policies, not validated universal SLOs.
@@ -62,7 +62,8 @@ Each run creates a temporary virtual environment. It combines the API dependenci
 from `uv.lock`, the shared plugin dependencies from `scripts/runtime_requirements.txt`
 and one pytest pin from `scripts/runtime/`. uv checks package hashes before the script
 installs the local checkout. The script writes the installed packages to the requested
-file, then runs the integration suite with xdist, rerunfailures and pytest-asyncio.
+file, then runs three integration modules for execution evidence, provenance
+and runtime behavior with xdist, rerunfailures and pytest-asyncio.
 Missing plugins, empty runs and skipped cases fail the job. CI uploads the package
 list for each combination.
 
@@ -99,8 +100,10 @@ uv run --frozen flakydetector-evidence --db data/copy.db --repo owner/project in
 ```
 
 The daily rollup uses the UTC day of event completion. Pass a non-null `next_cursor`
-as `--cursor YYYY-MM-DD` to request older days. All eligible calls contribute, including
-retry attempts. The [API reference](api_reference.md) explains the denominator.
+as `--cursor YYYY-MM-DD` to request older days. Calls with `expected=false` and
+outcome `passed`, `failed`, `error` or `rerun` contribute, including retries.
+The latter three outcomes count as failed calls. The
+[API reference](api_reference.md) explains the denominator.
 
 The CLI exports metadata without tracebacks in pages. Offline `ingest` streams a regular
 JSONL file in one transaction, checking each line against 256 KiB and the selected

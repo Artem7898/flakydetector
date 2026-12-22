@@ -18,6 +18,9 @@ Optional model inference uses its versioned feature schema separately. Raw Pytho
 results may contain source snapshots. HTTP and CLI exports pass through the
 projection layer. SARIF contains locations and metadata without code snippets.
 
+The optional [Node CLI](OPERATIONS.md) analyzes selected JavaScript and TypeScript
+callbacks with a separate rule catalog. HTTP uploads still target Python.
+
 ## Recorded runs
 
 The opt-in pytest plugin runs in the user's test process. It records phase and
@@ -26,10 +29,17 @@ feed the event store. The store tracks one workspace per instance with repositor
 and run filters, cursor pagination and daily aggregates. Monitors replay recorded
 events under a comparison policy. Missing provenance limits conclusions.
 
+The [CI importer](CI_HISTORY.md) tracks expected jobs, artifacts and gaps.
+JUnit reports retain final outcomes separately. An optional SQLite projection
+supports [retry costs](OPERATIONS.md) without replaying the entire history on each
+request. Its processing status is separate from the completeness of CI evidence.
+
 ## Review and decisions
 
 A policy can use either kind of evidence or request both explicitly.
-Quarantine records decisions separately from observations. Proposed explanations
+Quarantine records decisions separately from observations. A recommendation
+can feed the [notification queue](DELIVERY.md). Automatic exceptions require
+a separate approved policy and explicit activation. Proposed explanations
 require review and cannot establish a label. The dashboard shows static findings
 and runtime history in separate views. See [evidence semantics](architecture_summary.txt)
 and [the API](api_reference.md).

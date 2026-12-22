@@ -4,7 +4,7 @@ An entry binds workspace, repository, exact nodeid and source hash, owner, issue
 approver, creation/expiry and version. Default TTL is seven days; each approval is bounded by
 30 days. No automatic quarantine from a static finding, a model response or one red build.
 
-The Runtime evidence screen can create, renew or revoke an entry when the current token has
+The **Observed behavior** panel can create, renew or revoke an entry when the current token has
 `quarantine:write`. Reads require `events:read`. Renewal/revocation uses the expected version;
 concurrent updates produce 409 rather than silently replacing another decision. The form belongs to one repository, nodeid and source hash. Switching targets
 or saving clears the draft. Check the exact target in the confirmation dialog.
@@ -25,8 +25,8 @@ uv run --frozen flakydetector-evidence --db /tmp/flaky-events.db \
 ```
 
 Placeholders are intentionally not executable valid identities. Choose an actual record in the
-UI/report. Selectors are exact, not regex/glob patterns; unusually shaped nodeids can require
-explicit support. Changes to source invalidate an old exact-source exception.
+UI/report. Selectors match exact node IDs. The validator rejects IDs containing
+`*` or `?`. Changes to source invalidate an old exact-source exception.
 
 `flakydetector-evidence ... run --env-id ... --image ... --seed-id ... -- tests/` executes
 **all** specified trusted tests. It retains all attempts and computes a gate after execution.
@@ -34,7 +34,9 @@ Active quarantine can change that gate, never raw outcomes. Retry success alone 
 an earlier failure. Pytest strict XPASS remains an `xpassed` observation with
 `failure_kind=strict_xpass` and blocks the gate even alongside quarantined failures.
 Ordinary XPASS remains nonblocking. Collection errors, including when using
-`--continue-on-collection-errors`, and incomplete attempts yield exit 2.
+`--continue-on-collection-errors`, yield exit 2. An expired, unrevoked manual entry
+blocks the gate with exit 1 before the check for incomplete attempts, which
+otherwise yield exit 2.
 A separate quarantine CI lane is an operator workflow, not an automatically installed scheduler.
 
 Static baseline, static waiver and runtime quarantine are distinct. Baseline is implemented;

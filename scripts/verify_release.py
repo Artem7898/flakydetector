@@ -123,6 +123,25 @@ def main() -> None:
                 root,
             ),
             (
+                "documentation-ru",
+                [
+                    "uv",
+                    "run",
+                    "--frozen",
+                    "python",
+                    "-m",
+                    "sphinx",
+                    "-n",
+                    "-W",
+                    "--keep-going",
+                    "-b",
+                    "html",
+                    "docs/ru",
+                    "docs/_build/html/ru",
+                ],
+                root,
+            ),
+            (
                 "documentation-links",
                 [
                     "uv",

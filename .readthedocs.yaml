@@ -1,6 +1,10 @@
 version: 2
 
 build:
+  jobs:
+    post_build:
+      # Serve both languages in the same version, including pull request previews.
+      - python -m sphinx -n -W --keep-going -b html docs/ru "$READTHEDOCS_OUTPUT/html/ru"
   os: ubuntu-24.04
   tools:
     python: "3.12"

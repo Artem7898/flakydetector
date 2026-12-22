@@ -1,57 +1,51 @@
 # FlakyDetector documentation
 
-Application version: **{{ release }}**.
+**{{ release }}** · Linux · Python 3.12 and 3.13
 
-FlakyDetector provides source-level test-risk analysis and records comparable
-pytest execution evidence. A static finding is a reason to investigate, not proof
-that a test is flaky. Model scores are not calibrated failure probabilities.
+[Watch the dashboard guide](GUIDE.md) or [start with the command line](MIGRATION_0.3.0.md).
+Choose **Русский** above to read the same page in Russian. Search uses the selected language.
 
-The application uses API and feature semantic schemas **3.0.0**, legacy trail schema **3** and new event schema **1**/provenance **4**. Read the migration notes before reusing an existing database or model.
+## Where to start
 
-Start with the [upgrade and CLI guide](MIGRATION_0.3.0.md), the
-[rule catalog](RULES.md) or [runtime monitors](MONITORS.md). Search the site
-by rule ID, API endpoint or command. The [audit](AUDIT.md) describes the base
-revision before modernization.
+| If you want to… | Open |
+| --- | --- |
+| Review a Python test without executing it | [Hands-on guide](GUIDE.md) and [rule catalog](RULES.md) |
+| Understand a failure that passed on retry | [Monitors](MONITORS.md) and [CI history](CI_HISTORY.md) |
+| Prioritize costly retries or manage exceptions | [Operations](OPERATIONS.md) and [quarantine](QUARANTINE.md) |
+| Check what is available today | [Current review](REVIEW.md) and [capability matrix](CAPABILITY_MATRIX.md) |
 
-## Use and understand the application
-
-```{toctree}
-:maxdepth: 2
-:caption: Application
-
-api_reference
-CAPABILITY_MATRIX
-MIGRATION_0.3.0
-MIGRATION_0.2.3
-MIGRATION_0.2.2
-MONITORS
-CI_HISTORY
-OPERATIONS
-SARIF_ACTION
-QUARANTINE
-RULES
-architecture
-architecture_summary
-LIMITATIONS
-MIGRATION_0.2.1
-```
-
-## Evaluate the evidence
+A static finding points to code worth reviewing. The recorder captures observed
+outcomes. An explanation for a failure needs separate verification. Check the
+[migration guide](MIGRATION_0.3.0.md) before reusing a database or a model.
 
 ```{toctree}
 :maxdepth: 1
-:caption: Evidence and research
+:caption: Using FlakyDetector
 
-AUDIT
+GUIDE
+MIGRATION_0.3.0
+RULES
+MONITORS
+CI_HISTORY
+OPERATIONS
+QUARANTINE
+SARIF_ACTION
+api_reference
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Design and evidence
+
+REVIEW
+CAPABILITY_MATRIX
+LIMITATIONS
+architecture
+architecture_summary
 RULE_METRICS
 BENCHMARK
 EVALUATION
-research_paper.EN
-research_paper.RU
-history/0.2.0/README
 ```
-
-## Maintain the project
 
 ```{toctree}
 :maxdepth: 1
@@ -60,9 +54,18 @@ history/0.2.0/README
 readthedocs
 DELIVERY
 security_audit
-IMPLEMENTATION_STATUS.RU
-REMEDIATION.RU
 ```
 
-The archived 0.2.0 reports are retained for comparison, not presented as current
-verification. New verification belongs to the exact source archive being checked.
+```{toctree}
+:maxdepth: 1
+:caption: Previous versions and archived reports
+
+AUDIT
+MIGRATION_0.2.3
+MIGRATION_0.2.2
+MIGRATION_0.2.1
+IMPLEMENTATION_STATUS
+REMEDIATION
+research_paper.EN
+history/0.2.0/README
+```
