@@ -34,6 +34,8 @@ Ruleset 3.0.0 at `83d8216` had 35 true positives, 11 false positives,
 11 false negatives and 35 true negatives. Ruleset 3.1.0 matched all 92 of these
 labels, plus four new controls for FD-TIME-003. Ruleset 3.2.0 adds eight
 controls for delegating mocks and four for direct HTTP client constructors.
+Ruleset 3.3.0 covers loop expressions and matches the same labels. The loop
+and short-circuit tests in `test_loop_headers.py` run separately.
 All 108 analyses completed, with 54 positive and 54 negative labels. Most rules have
 only two positive cases, so missing one changes their recall by 0.50. The historical
 columns describe the smaller corpora for those versions.
@@ -41,7 +43,7 @@ columns describe the smaller corpora for those versions.
 The evaluator reports dataset hash
 `cfa02648dc0d9a44813ca55fa84b542758c1fad5798a68445db6996053c60b7b`.
 
-| Rule | 3.0.0 TP/FP/FN/TN | 3.1.0 TP/FP/FN/TN | 3.2.0 TP/FP/FN/TN | 3.2.0 precision | 3.2.0 recall |
+| Rule | 3.0.0 TP/FP/FN/TN | 3.1.0 TP/FP/FN/TN | 3.3.0 TP/FP/FN/TN | 3.3.0 precision | 3.3.0 recall |
 |---|---|---|---|---:|---:|
 | FD-ASYNC-001 | 2/1/0/1 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
 | FD-ASYNC-002 | 2/0/0/2 | 2/0/0/2 | 2/0/0/2 | 1.00 | 1.00 |
