@@ -12,13 +12,17 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 from uuid import uuid4
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Dialog, FilePayload, Page
 
 
 def demo_events() -> bytes:
     """Two synthetic attempts, one failed then one passed, in the same invocation."""
-    rows = []
+    rows: list[str] = []
     for attempt in (1, 2):
         for position, phase in enumerate(("setup", "call", "teardown")):
             failed = attempt == 1 and phase == "call"
@@ -63,7 +67,7 @@ def demo_events() -> bytes:
     return "\n".join(rows).encode()
 
 
-def check_runtime_language(page) -> None:
+def check_runtime_language(page: Page) -> None:
     from playwright.sync_api import expect
 
     selected = page.locator(".monitor-row.detected").first
@@ -84,12 +88,12 @@ def check_runtime_language(page) -> None:
     expect(card.locator("h3")).to_have_text("Observed instability · High confidence")
 
 
-def quarantine_demo(page) -> str:
+def quarantine_demo(page: Page) -> str:
     """Exercise the actual form on two different test identities with isolated event IDs."""
     from playwright.sync_api import expect
 
     repo = f"demo/quarantine-{uuid4().hex[:12]}"
-    events = []
+    events: list[str] = []
     for label in ("A", "B"):
         for raw in demo_events().splitlines():
             row = json.loads(raw)
@@ -127,9 +131,9 @@ def quarantine_demo(page) -> str:
         expect(field).to_have_value("")
     for field, text in zip(fields, ["team-B", "issue-B", "Investigate test_B"], strict=True):
         field.fill(text)
-    confirmations = []
+    confirmations: list[str] = []
 
-    def approve(dialog):
+    def approve(dialog: Dialog) -> None:
         confirmations.append(dialog.message)
         dialog.accept()
 
@@ -149,7 +153,7 @@ def quarantine_demo(page) -> str:
     return repo
 
 
-def rollup_quarantine_demo(page, url: str, repo: str) -> None:
+def rollup_quarantine_demo(page: Page, url: str, repo: str) -> None:
     """Force the real replay limit, then manage the existing entry on the older page."""
     from playwright.sync_api import expect
 
@@ -158,7 +162,7 @@ def rollup_quarantine_demo(page, url: str, repo: str) -> None:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     # Load the ledger without replaying every growing intermediate batch in the UI.
     for start in range(0, 91, 15):
-        batch = []
+        batch: list[dict[str, object]] = []
         for day in range(start, min(start + 15, 91)):
             for run in range(20):
                 for event in template:
@@ -210,7 +214,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.runtime_demo and args.runtime_repo:
         parser.error("Choose --runtime-demo or --runtime-repo")
-    if urlparse(args.url).hostname not in {"127.0.0.1", "localhost", "::1"}:
+    url: str = args.url
+    if urlparse(url).hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit("Use a local test instance; this smoke submits sample source code.")
     args.output.mkdir(parents=True, exist_ok=True)
     report: dict[str, object] = {"status": "blocked", "url": args.url, "checks": []}
@@ -326,7 +331,7 @@ def main() -> None:
                 repo = page.get_by_role("textbox", name="Repository identity")
                 if args.runtime_demo:
                     history = page.get_by_label("Import execution history (.jsonl)")
-                    demo = {
+                    demo: FilePayload = {
                         "name": "recording.jsonl",
                         "mimeType": "application/jsonl",
                         "buffer": demo_events(),

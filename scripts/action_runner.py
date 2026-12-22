@@ -79,7 +79,7 @@ def main() -> None:
             if not entry:
                 continue
             meta, name = entry.split(b"\t", 1)
-            mode, kind, blob = meta.decode().split()
+            mode, _kind, blob = meta.decode().split()
             if mode not in {"100644", "100755"}:
                 continue
             p = Path(name.decode())
