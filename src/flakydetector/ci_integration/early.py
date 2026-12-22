@@ -143,8 +143,8 @@ def run_pilot(
                     head,
                     [
                         "--flaky-trail",
-                        "--flaky-trail-db",
-                        str(path),
+                        # A separate existing path can change pytest config discovery.
+                        f"--flaky-trail-db={path}",
                         "--flaky-trail-repo",
                         repo,
                         "--flaky-trail-experiment",
