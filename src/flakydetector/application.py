@@ -211,7 +211,12 @@ class AnalyzeService:
                         selection.fixtures,
                     )
                     ml_risk, model_score = self.classifier.predict_single(features.features)
-                    if isinstance(self.classifier, FlakyClassifier) and not ds:
+                    if (
+                        isinstance(self.classifier, FlakyClassifier)
+                        and test.name != "<module>"
+                        and not related_logs
+                        and not ds
+                    ):
                         probability = self.classifier.calibrated_probability(model_score)
                     backend = "ml"
                 static_risk = any(p.confidence >= 0.5 for p in selected)

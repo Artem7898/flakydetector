@@ -397,3 +397,43 @@ def test_ci_observation_collapses_shards_and_excludes_reruns(tmp_path):
         )
     with pytest.raises(ValueError, match="Unregistered"):
         ev.observe(case, NODE, runtime(case, ["failed"]), votes(case), registry=db)
+
+
+def test_export_checks_git_snapshot_and_preserves_syntax_failures(tmp_path, monkeypatch):
+    case = snap("pass")
+    broken = snap("if")
+    assert broken.templates() == set()
+    assert ev.rule_report([broken], votes(broken))["excluded"] == {broken.identity: "incomplete"}
+    (tmp_path / ".git").mkdir()
+    (tmp_path / case.path).write_text(case.source)
+    output = tmp_path / "snapshot"
+    args = (
+        "--output",
+        output,
+        "export",
+        "--root",
+        tmp_path,
+        "--path",
+        case.path,
+        "--repository",
+        case.repository,
+        "--revision",
+        case.revision,
+        "--selection",
+        case.selection,
+        "--permission",
+        case.permission,
+        "--start",
+        case.start,
+        "--end",
+        case.end,
+        "--split",
+        "test",
+    )
+    monkeypatch.setattr(ev.subprocess, "check_output", lambda *args, **kwargs: b"wrong source")
+    with pytest.raises(SystemExit):
+        invoke(monkeypatch, ev.main, *args)
+    assert not output.exists()
+    monkeypatch.setattr(ev.subprocess, "check_output", lambda *args, **kwargs: case.source.encode())
+    invoke(monkeypatch, ev.main, *args)
+    assert ev.read_rows(output, ev.Snapshot) == [case]

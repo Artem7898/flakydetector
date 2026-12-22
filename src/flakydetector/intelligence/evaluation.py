@@ -8,6 +8,7 @@ import hashlib
 import json
 import random
 import sqlite3
+import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from contextlib import closing
@@ -60,9 +61,12 @@ class Snapshot(ValueModel):
 
     @model_validator(mode="after")
     def validate_snapshot(self) -> Self:
-        safe_path(self.path)
+        if safe_path(self.path) != self.path or not self.path.endswith(".py"):
+            raise ValueError("Expected a canonical Python source path")
         if (
-            self.start > self.end
+            not self.permission.strip()
+            or not self.selection.strip()
+            or self.start > self.end
             or hashlib.sha256(self.source.encode()).hexdigest() != self.source_sha256
         ):
             raise ValueError("Invalid study period or source hash")
@@ -89,7 +93,7 @@ def check_splits(cases: Sequence[Snapshot]) -> None:
         raise ValueError("Study needs unique snapshots")
     owners: dict[str, Split] = {}
     for case in cases:
-        for key in {case.repository, case.source_sha256, *case.templates()}:
+        for key in {case.repository.casefold(), case.source_sha256, *case.templates()}:
             if owners.setdefault(key, case.split) != case.split:
                 raise ValueError("Repository, source or normalized test crosses study splits")
     earlier = [c.end for c in cases if c.split != "test"]
@@ -242,7 +246,11 @@ def canonical_runs(attempts: list[Attempt], registry: Path | None) -> dict[str, 
             continue
         key = mapping[a.run_id]
         prior = selected.setdefault(key, a)
-        if prior.outcome != a.outcome:
+        if (
+            prior.outcome != a.outcome
+            or compatible(prior.provenance, a.provenance) != "compatible"
+            or prior.source_file_hash != a.source_file_hash
+        ):
             raise ValueError("Conflicting first outcomes in one workflow")
     return selected
 
@@ -267,6 +275,7 @@ def observe(
     runs = canonical_runs(attempts, registry)
     if len(runs) < 5:
         raise ValueError("Need at least five distinct first outcomes")
+    attempts = list(runs.values())
     first = attempts[0]
     p = first.provenance
     if any(
@@ -279,7 +288,6 @@ def observe(
         for a in attempts
     ):
         raise ValueError("Incomparable test, source, period or environment")
-    attempts = list(runs.values())
     passed = sum(a.outcome == "passed" for a in attempts)
     failed = len(attempts) - passed
     record = DatasetRecord(
@@ -340,20 +348,27 @@ def main() -> None:
                 if not path.is_relative_to(args.root.resolve()) or path.suffix != ".py":
                     raise ValueError("Expected a source file inside the study root")
                 data = path.read_bytes()
-                snapshots.append(
-                    Snapshot(
-                        repository=args.repository,
-                        revision=args.revision,
-                        permission=args.permission,
-                        selection=args.selection,
-                        split=args.split,
-                        path=name,
-                        source=data.decode(),
-                        source_sha256=hashlib.sha256(data).hexdigest(),
-                        start=date.fromisoformat(args.start),
-                        end=date.fromisoformat(args.end),
-                    )
+                snapshot = Snapshot(
+                    repository=args.repository,
+                    revision=args.revision,
+                    permission=args.permission,
+                    selection=args.selection,
+                    split=args.split,
+                    path=name,
+                    source=data.decode(),
+                    source_sha256=hashlib.sha256(data).hexdigest(),
+                    start=date.fromisoformat(args.start),
+                    end=date.fromisoformat(args.end),
                 )
+                if (args.root / ".git").exists():
+                    committed = subprocess.check_output(
+                        ["git", "show", f"{snapshot.revision}:{snapshot.path}"],
+                        cwd=args.root,
+                        timeout=30,
+                    )
+                    if data != committed:
+                        raise ValueError("Source differs from the recorded revision")
+                snapshots.append(snapshot)
             check_splits(snapshots)
             write_rows(args.output, snapshots)
             return
@@ -386,7 +401,7 @@ def main() -> None:
                     )
                 ],
             )
-    except (OSError, ValueError, SyntaxError, sqlite3.Error) as exc:
+    except (OSError, ValueError, SyntaxError, sqlite3.Error, subprocess.SubprocessError) as exc:
         cli.error(str(exc))
 
 

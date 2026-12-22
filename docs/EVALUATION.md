@@ -17,8 +17,8 @@ purposeful sample has **no human labels or independent validation results**. It 
 support a generalization claim or model deployment. The [synthetic rule corpus](RULE_METRICS.md)
 continues to exercise individual rule boundaries.
 
-To reproduce the pilot, point `SNAPSHOT` at a checkout of the exact revision. For a
-study, record the inclusion policy, sample size and dates before choosing files. Include
+To reproduce the pilot, point `SNAPSHOT` at a checkout of the exact revision. For a Git checkout the exporter checks each file against the recorded commit.
+For an archive, verify its provenance separately. For a study, record the inclusion policy, sample size and dates before choosing files. Include
 untouched tests, positives and negatives. Preserve a register of exclusions. Assign each
 repository to exactly one split. Reserve entire unseen projects from a later period for
 the test split. The validator rejects overlapping repositories, file content or normalized
@@ -125,7 +125,7 @@ flakydetector tests --use-ml --model approved-v1.cbm --format json
 Keep the paired `.cbm.json` sidecar with each artifact. The approved copy binds the
 schema, threshold, model, mapping, development data and approval. A candidate cannot be
 loaded by normal inference. The original score stays in `model_score`. Only an approved
-mapping supplies `calibrated_probability`. Without one it remains null. To roll back,
+mapping supplies `calibrated_probability` for resolved test candidates without runtime log features. Without one it remains null. To roll back,
 point `--model` or `FLAKY_MODEL_PATH` at a previous approved pair or omit `--use-ml`
 to run rules alone. The older `scripts/train_model.py` experiment emits raw scores.
 
