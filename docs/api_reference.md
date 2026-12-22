@@ -67,6 +67,9 @@ rates and comparisons across runs require [complete replay](MONITORS.md).
 ## Analysis response
 
 The response preserves explicit file/candidate/evidence counts, diagnostics and request identity.
+API analysis sets `scan_scope.requested_mode` and `effective_mode` to `full` for the submitted
+input. `files_available` counts target files and excludes `conftest.py`. The API has no
+information about files outside that input. Git selection is available in the CLI.
 `findings` is the canonical versioned static IR. Each finding has rule ID/version, stable identity,
 location including Unicode columns, test associations, facts, limitations and suggestions.
 `tests_with_risk` counts test candidates whose verdict is `risk_detected`, including

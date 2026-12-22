@@ -10,7 +10,13 @@ versions, event references, facts, limitations and `detected`, `not_detected` or
 Events include workspace/repo, session/run/invocation/attempt/phase, full parameterized nodeid,
 worker, timestamp, sequence, outcome, failure kind, source-file hash and structured provenance.
 The recorder folds the setup, call and teardown phases into attempts. Missing setup or
-teardown yields an incomplete attempt. Expected outcomes remain distinct. Idempotent replay does not increase counts. Reuse of an ID with different bytes is a
+teardown yields an incomplete attempt. An explicit unexpected `error` in any
+phase makes a complete attempt an error. The daily rollup separately counts
+call phases, so a setup failure without a call contributes no call. Expected
+outcomes remain distinct. The invocation key combines workspace, repository,
+run, full nodeid, worker and invocation ID. A retry requires a higher attempt
+number within that key and a start time at or after the failed attempt.
+Idempotent replay does not increase counts. Reuse of an ID with different bytes is a
 conflict. Collection errors and worker crashes must not be fabricated as ordinary assertion results.
 Collection order is not worker execution order. A `gw0` name is not a durable machine identity.
 
@@ -25,7 +31,7 @@ attestations, not proof all hidden state is controlled. Retries are not independ
 |---|---|
 | pass_on_retry | Complete failed attempt followed by pass in one invocation under comparable context |
 | intermittent_same_commit | Pass/fail in separate runs for the same nodeid/revision/comparable context |
-| failure_rate_window | First-terminal-attempt failure rate and minimum exposure; all-fail is elevated failure rate, not an intermittent label |
+| failure_rate_window | Failure rate among terminal outcomes of attempt 1 with minimum exposure. Consistent failures can also trigger this monitor |
 | order_permutation | Explicit controlled order experiment, repeated outcomes per treatment; the order projection is not a global relaxation |
 | worker_specific | Controlled image experiment, same-test exposure and descriptive Wilson separation; exploratory environment association |
 | timeout_variance | Sufficient durations and timeout evidence; low-confidence timing pressure, not cause |
@@ -68,8 +74,12 @@ removes both the selected events and the corresponding idempotency keys.
 ## History, SLO and change signals
 
 The report states which population each metric describes. A first-attempt failure rate
-counts eligible first attempts, while the final rate uses the last attempt of each
-invocation. Quarantined failures remain visible. A missing denominator produces null.
+counts complete passed, failed and error outcomes of attempt 1 only. A retry
+left after pruning or partial import contributes to the final rate if it is
+the last recorded attempt and has an eligible outcome. Its invocation stays
+outside the first-attempt denominator. Quarantined failures remain visible.
+With no eligible first attempts, the rate is null. A configured first-attempt
+threshold then yields exit 2.
 Precision uses independently reviewed TP/(TP+FP). Lifecycle events provide triage and
 fix medians and unresolved age in both CLI and HTTP reports. Fixed-window changes are
 exploratory observations. They do not establish a cause.
@@ -122,7 +132,11 @@ uv run --frozen flakydetector-evidence --db data/events.db --repo owner/project 
   --policy policy.json --analysis data/static.json
 ```
 
-The static report must use schema 3.0.0 and fit within 32,000,000 bytes. With a report
+The static report must use schema 3.0.0 and fit within 32,000,000 bytes.
+For static severity or coverage checks, a narrowed or missing `scan_scope`
+yields exit 2 with `analysis_scope` in `unavailable`. The gate divides files
+parsed by the number of target files available before Git selection. Use a
+full scan at the project root to evaluate a repository-wide policy. With a report
 the threshold defaults to high. Set `static_fail_on` to `none` to disable the severity
 threshold. Missing input for a requested threshold or insufficient exposure yields
 exit 2 and an `unavailable` entry in the gate report. A decided violation returns 1.

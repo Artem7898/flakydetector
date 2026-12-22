@@ -11,12 +11,15 @@ reports or training data. No release or tag has been published for this candidat
 ### Breaking changes and migration
 
 - Recreate reviewed baselines from their trusted revision. Fingerprint 2 replaces
-  version 1 across Python 3.12 and 3.13. Rule set 3.1.0 updates matching semantics
-  and adds FD-TIME-003. Existing SARIF consumers may see one-time ID changes.
+  version 1 across Python 3.12 and 3.13. Rule set 3.2.0 updates matching semantics
+  and adds FD-TIME-003. Baselines need explicit ruleset and fingerprint versions
+  and matching versions for every finding, including those absent in the next scan.
+  Existing SARIF consumers may see one-time ID changes.
 - Pruning acts on the selected workspace and repository. Repeat deliberately for
   other repositories. Explicit static thresholds require matching analysis. Missing
   analysis now yields an inconclusive gate with exit 2.
-- Re-export training snapshots from the matching source tree. Benchmark input
+- Collect fresh training observations with provenance 4. Older comparison keys
+  could pool seeds, runner images and experiment treatments. Benchmark input
   requires a verified snapshot digest and the recorded and requested run minima.
   A confirmed cause remains optional. Review existing model suitability again.
 - Update UI and API together. React 19 and Vite 8 replace React 18 and Vite 7.
@@ -25,6 +28,16 @@ reports or training data. No release or tag has been published for this candidat
   The locked development suite now uses pytest 9.2.0.
 
 ### Fixes
+
+- Keep strict XPASS failures and collection errors visible beside quarantined
+  failures. Count explicit phase errors and require attempt 1 for first-attempt
+  rates. Identify retries within one run, test, worker and invocation.
+- Preserve network and delay findings for delegating patches. Check chained
+  HTTP client constructors with the same transport rules as assigned clients.
+- Report the original and effective scan scope. A partial or unscoped analysis
+  yields exit 2 for a full static gate. Regenerate older JSON policy inputs.
+- Bind quarantine drafts to the exact target, keep controls on paged histories
+  and localize monitor verdicts, confidence levels and outcomes.
 
 - Scope SQLite retention and idempotency cleanup to one repository. Initialize WAL
   before xdist worker startup and retry transient locks within bounded deadlines.

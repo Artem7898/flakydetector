@@ -10,9 +10,11 @@ the tested targets. React 19 and Vite 8 replace React 18 and Vite 7.
 ## Replace old baselines
 
 Fingerprint **2** uses a stable structural representation across supported Python
-versions. The rule set is **3.1.0**. A baseline with missing or old fingerprint
-metadata, a different rule set or different custom rule versions fails comparison
-with exit 2. Rebuild from the reviewed base tree with the new analyzer and inspect
+versions. The rule set is **3.2.0**. A baseline requires explicit
+`ruleset_version` and `fingerprint_version`. Each stored finding must match
+the current fingerprint and the version of its built-in or custom rule.
+A missing or mismatched version fails comparison with exit 2 even if the
+finding disappeared. Rebuild from the reviewed base tree with the new analyzer and inspect
 findings before accepting. Editing version fields loses the identity guarantee.
 
 ```bash
@@ -42,8 +44,17 @@ and untracked, non-ignored files. For test-file-only changes the scan keeps
 ancestor `conftest.py` files within the selected scope. Common fixtures, config,
 other files, deletions and an empty diff trigger a full scan of that scope.
 Missing history fails with exit 2. Directory discovery limits still apply to the
-whole input. Do not use a narrowed result as a full-coverage claim. Baseline
-reads and writes are rejected with this flag.
+whole input. Baseline reads and writes are rejected with this flag.
+
+JSON `scan_scope` includes `requested_mode`, `effective_mode` and `files_available`.
+For Git comparisons `base_commit` identifies the resolved ref and `merge_base`
+identifies the commit used for the diff. A fallback preserves the request
+`changed_only` and sets the effective mode to `full`. Counts exclude context
+files such as `conftest.py`. A successful subset can still have `status=ok`.
+SARIF reports `scopeComplete=false` for that subset. For full policy checks
+regenerate older JSON reports and use a full scan at the intended project root.
+Coverage uses the original input to that scan, so a subdirectory cannot establish
+coverage outside its own tree.
 
 HTML, Markdown, JUnit XML and SARIF exclude source. JUnit cases are policy
 checks. Incomplete analysis supplies an error, a threshold violation a failure.
@@ -109,8 +120,11 @@ Custom rules cannot be combined with ML inference.
   counters, custom rule versions and the documented [error variants](api_reference.md).
   Affected-test totals use the final verdict. A model and a static rule can both
   affect the same candidate. A model signal alone creates no static SARIF finding.
-- Re-export older training samples from the matching source tree and original
-  ledger, then review the new snapshots as described in [the protocol](BENCHMARK.md).
+- Record new attempts with the updated recorder. The SQLite schema stays at 3
+  and the comparison key for training advances to provenance 4. Older trails
+  export as inconclusive. Reviewing or re-exporting old samples cannot recover
+  omitted seed, image or experimental conditions. Review the new snapshots
+  as described in [the protocol](BENCHMARK.md).
   Changes to discovery and rule semantics can change feature distributions even
   at the same dimension. Re-evaluate any existing model before using it.
 
@@ -119,7 +133,9 @@ Custom rules cannot be combined with ML inference.
 Build the dashboard and serve it alongside a local API using a fresh, disposable
 evidence DB. In a tooling environment with Playwright 1.62.0 and Chromium, run
 `python scripts/browser_smoke.py --url http://127.0.0.1:8001 --runtime-demo --output artifacts/browser`.
-The runtime demo writes synthetic records. Keep it away from real workspaces.
+The runtime demo writes synthetic events and creates and revokes a quarantine
+entry in a disposable workspace. It needs `events:read`, `events:write` and
+`quarantine:write`. Keep it away from real workspaces.
 
 If an HTTPS proxy uses a private CA, supply a trusted PEM bundle as an ephemeral
 BuildKit mount with `docker build --secret id=ca,src=/path/to/bundle.pem .`.

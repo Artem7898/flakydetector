@@ -1,4 +1,4 @@
-"""Export execution evidence; legacy ledger rows remain inconclusive without v3 provenance."""
+"""Export execution evidence. Training labels require the current comparison key."""
 
 from __future__ import annotations
 
