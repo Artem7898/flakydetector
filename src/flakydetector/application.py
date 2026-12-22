@@ -22,6 +22,7 @@ from flakydetector.models.domain import (
     FixtureInfo,
     FlakyCategory,
     FlakySeverity,
+    ScanScope,
     SourceAnalysis,
     SourceSnapshot,
     TestAnalysisResult,
@@ -315,6 +316,9 @@ class AnalyzeService:
             if p.confidence >= 0.5
         }
         response = AnalysisResponse(
+            scan_scope=ScanScope(
+                requested_mode="full", effective_mode="full", files_available=len(targets)
+            ),
             status=status,
             custom_rule_versions=versions,
             source_digests={

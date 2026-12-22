@@ -30,6 +30,8 @@ class Baseline(ValueModel):
 def create_baseline(
     response: AnalysisResponse, *, revision: str, scope: str, accepted_by: str
 ) -> Baseline:
+    if not response.has_full_scope:
+        raise ValueError("A baseline requires full scan scope")
     if response.status != "ok":
         raise ValueError("Incomplete analysis cannot be accepted as a baseline")
     return Baseline(
@@ -45,6 +47,8 @@ def create_baseline(
 def compare(
     response: AnalysisResponse, baseline: Baseline, *, expected_revision: str, scope: str
 ) -> tuple[AnalysisResponse, tuple[StaticFinding, ...]]:
+    if not response.has_full_scope:
+        raise ValueError("A baseline comparison requires full scan scope")
     if baseline.revision != expected_revision or baseline.scope != scope:
         raise ValueError("Baseline revision or scan scope does not match the trusted base")
     if (

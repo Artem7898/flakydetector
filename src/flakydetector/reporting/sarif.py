@@ -141,7 +141,12 @@ def to_sarif(
                 "properties": {
                     "analysisSchema": response.schema_version,
                     "sourceIncluded": False,
-                    "scopeComplete": response.status == "ok",
+                    "scopeComplete": response.has_full_scope and response.status == "ok",
+                    "scanScope": response.scan_scope.model_dump(mode="json")
+                    if response.scan_scope
+                    else None,
+                    "filesParsed": response.files_parsed,
+                    "filesSelected": response.files_selected,
                 },
             },
         ],

@@ -52,18 +52,22 @@ def evaluate_gates(
     # An omitted threshold is runtime-only unless an analysis is supplied. Keep
     # the historical high threshold for callers that pass a static report.
     effective_policy = policy.model_dump(mode="json")
+    coverage = None
     if analysis is not None:
         threshold = policy.static_fail_on or "high"
         effective_policy["static_fail_on"] = threshold
+        if analysis.scan_scope and analysis.scan_scope.files_available:
+            coverage = analysis.files_parsed / analysis.scan_scope.files_available
+        if not analysis.has_full_scope and (
+            threshold != "none" or policy.minimum_analysis_coverage is not None
+        ):
+            unknown.append("analysis_scope")
         result = policy_exit(analysis, fail_on=threshold, new_only=policy.new_only)
         if result == 1:
             failures.append("static_risk_policy")
         elif result == 2:
             unknown.append("analysis_incomplete")
         if policy.minimum_analysis_coverage is not None:
-            coverage = (
-                analysis.files_parsed / analysis.files_selected if analysis.files_selected else None
-            )
             if coverage is None:
                 unknown.append("analysis_coverage")
             elif coverage < policy.minimum_analysis_coverage:
@@ -98,6 +102,7 @@ def evaluate_gates(
         "violations": failures,
         "unavailable": unknown,
         "policy": effective_policy,
+        "analysis_coverage": coverage,
         "limitations": [
             "Targets are explicitly configured by the operator, not inferred industry SLOs."
         ],

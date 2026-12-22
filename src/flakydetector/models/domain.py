@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from flakydetector.reporting.catalog import FINGERPRINT_VERSION
 
@@ -205,7 +205,28 @@ class StaticFinding(ValueModel):
     baseline_state: Literal["new", "existing", "worsened", "resolved", "inconclusive"] = "new"
 
 
+class ScanScope(ValueModel):
+    """Count target files in the original input before any Git selection."""
+
+    requested_mode: Literal["full", "changed_only"]
+    effective_mode: Literal["full", "changed_only"]
+    files_available: int = Field(ge=0)
+    base_commit: str | None = Field(default=None, pattern="^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    merge_base: str | None = Field(default=None, pattern="^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+    @model_validator(mode="after")
+    def check_comparison(self) -> Self:
+        if self.requested_mode == "changed_only":
+            if not self.base_commit or not self.merge_base:
+                raise ValueError("Git scope requires resolved comparison commits")
+        elif self.effective_mode != "full" or self.base_commit or self.merge_base:
+            raise ValueError("Unexpected Git selection for a full scan")
+        return self
+
+
 class AnalysisResponse(ValueModel):
+    # Saved reports from earlier builds cannot establish their original scope.
+    scan_scope: ScanScope | None = None
     custom_rule_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: str = "3.0.0"
     findings: tuple[StaticFinding, ...] = ()
@@ -252,3 +273,19 @@ class AnalysisResponse(ValueModel):
     feature_schema_version: str = "3.0.0"
     model_version: str | None = None
     degraded_reason: str | None = None
+
+    @model_validator(mode="after")
+    def check_scope_counts(self) -> Self:
+        if self.files_parsed > self.files_selected:
+            raise ValueError("Parsed file count exceeds selection")
+        if self.scan_scope:
+            available = self.scan_scope.files_available
+            if self.files_selected > available or (
+                self.has_full_scope and self.files_selected != available
+            ):
+                raise ValueError("File selection disagrees with scan scope")
+        return self
+
+    @property
+    def has_full_scope(self) -> bool:
+        return self.scan_scope is not None and self.scan_scope.effective_mode == "full"
