@@ -60,7 +60,30 @@ def main(argv: list[str] | None = None) -> int:
     for key in ("owner", "issue", "reason", "approved-by"):
         quarantine.add_argument("--" + key, required=True)
     quarantine.add_argument("--ttl-days", type=int, default=7)
+    suggest = sub.add_parser(
+        "recommend", help="Evaluate a scoped CI quarantine policy without writing a waiver"
+    )
+    suggest.add_argument("--policy", required=True, type=Path)
+    suggest.add_argument(
+        "--incident", type=Path, help="Save a recommended incident for explicit delivery"
+    )
+    suggest.add_argument("--version", type=int, default=1)
+    activate = sub.add_parser(
+        "activate-auto", help="Evaluate and conditionally activate an approved, expiring policy"
+    )
+    activate.add_argument("--policy", required=True, type=Path)
+    audit_auto = sub.add_parser("audit-auto", help="Inspect automatic decisions for one incident")
+    audit_auto.add_argument("--incident-id", required=True)
+    revoke_auto = sub.add_parser("revoke-auto")
+    revoke_auto.add_argument("--incident-id", required=True)
+    revoke_auto.add_argument("--actor", required=True)
+    revoke_auto.add_argument("--reason", required=True)
     run = sub.add_parser("run")
+    run.add_argument(
+        "--auto-policy",
+        type=Path,
+        help="Allow a matching, reviewed automatic waiver on recovered failures",
+    )
     run.add_argument("--env-id", required=True)
     run.add_argument("--image", required=True)
     run.add_argument("--seed-id", required=True)
@@ -75,6 +98,38 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--analysis requires --policy")
     try:
         db = EvidenceStore(args.db.resolve())
+        if args.command == "audit-auto":
+            from flakydetector.governance.automatic import automatic_history
+
+            print(json.dumps(automatic_history(db, args.workspace, args.repo, args.incident_id)))
+            return 0
+        if args.command == "revoke-auto":
+            from flakydetector.governance.automatic import revoke
+
+            revoke(db, args.workspace, args.repo, args.incident_id, args.actor, args.reason)
+            print(json.dumps({"revoked": args.incident_id}))
+            return 0
+        if args.command in {"recommend", "activate-auto"}:
+            from flakydetector.governance.automatic import read_policy, recommend
+            from flakydetector.governance.notifications import Incident
+
+            auto = read_policy(args.policy, args.workspace, args.repo)
+            decision = recommend(db, auto, activate=args.command == "activate-auto")
+            if args.command == "recommend" and args.incident and decision.recommended:
+                incident = Incident(
+                    workspace=auto.workspace,
+                    repo=auto.repo,
+                    owner=auto.owner,
+                    incident_id=auto.incident_id,
+                    version=args.version,
+                    state="recommended",
+                    observations=decision.observations,
+                    failures=decision.failures,
+                )
+                with args.incident.open("x", encoding="utf-8") as output_file:
+                    output_file.write(incident.model_dump_json() + "\n")
+            print(decision.model_dump_json())
+            return 0
         if args.command == "disable-aggregate":
             from flakydetector.runtime.aggregate import unsubscribe
 
@@ -165,9 +220,14 @@ def main(argv: list[str] | None = None) -> int:
             qs.save(entry, actor=args.approved_by)
             print(entry.model_dump_json(indent=2))
             return 0
+        auto_policy = None
         session = None
         pytest_code = None
         if args.command == "run":
+            if args.auto_policy:
+                from flakydetector.governance.automatic import read_policy
+
+                auto_policy = read_policy(args.auto_policy, args.workspace, args.repo)
             session = str(uuid4())
             env = {**os.environ, "FLAKY_RUN_ID": session}
             # This explicit command runs TRUSTED local tests. It is not offered by HTTP.
@@ -281,10 +341,19 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             # A later successful retry does not waive an earlier failure.
             waived: set[str] = set()
+            if auto_policy is not None:
+                from flakydetector.governance.automatic import waivable
+
+                waived = waivable(db, auto_policy, attempts, now)
+                if waived:
+                    print(
+                        f"Applied recovered-assertion waiver {auto_policy.incident_id}",
+                        file=sys.stderr,
+                    )
             for attempt in attempts:
                 if attempt.outcome not in {"failed", "error"}:
                     continue
-                if not applies(
+                if not waived.issuperset(attempt.event_ids) and not applies(
                     entries,
                     workspace=args.workspace,
                     repo=args.repo,
