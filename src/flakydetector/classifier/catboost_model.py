@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
+from flakydetector.classifier.probability import Approval, Calibration
 from flakydetector.classifier.schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION, SCHEMA_HASH
 from flakydetector.models.domain import ValueModel
 
@@ -28,6 +29,15 @@ class ModelManifest(ValueModel):
     dataset_sha256: str
     evaluation: str = "demo"
     calibrated: bool = False
+    threshold: float = Field(default=0.7, gt=0, lt=1)
+    calibration: Calibration | None = None
+    approval: Approval | None = None
+
+    def candidate_hash(self) -> str:
+        frozen = self.model_copy(
+            update={"evaluation": "candidate", "calibrated": False, "approval": None}
+        )
+        return hashlib.sha256(frozen.model_dump_json().encode()).hexdigest()
 
 
 class CatBoostBackend(Protocol):
@@ -116,6 +126,7 @@ class FlakyClassifier:
         model.fit(rows, list(y), eval_set=(validation, list(y_val)))
         model.set_feature_names(list(FEATURE_NAMES))
         self.model = model
+        self.manifest = None
 
     def predict_single(self, features: Sequence[float]) -> tuple[bool, float]:
         if self.model is None:
@@ -126,9 +137,22 @@ class FlakyClassifier:
             raise ModelUnavailable(f"Model prediction failed: {type(exc).__name__}") from exc
         if not 0 <= score <= 1:
             raise ModelUnavailable("Model returned an invalid score")
-        return score >= self.threshold, score
+        probability = self.calibrated_probability(score)
+        return (score if probability is None else probability) >= self.threshold, score
 
-    def save_model(self, path: Path, *, dataset_sha256: str, evaluation: str = "demo") -> None:
+    def calibrated_probability(self, score: float) -> float | None:
+        if not self.manifest or not self.manifest.calibrated or not self.manifest.calibration:
+            return None
+        return self.manifest.calibration.transform(score)
+
+    def save_model(
+        self,
+        path: Path,
+        *,
+        dataset_sha256: str,
+        evaluation: str = "demo",
+        calibration: Calibration | None = None,
+    ) -> None:
         if self.model is None:
             raise ModelUnavailable("Model has not been trained")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +163,8 @@ class FlakyClassifier:
             artifact_sha256=hashlib.sha256(temporary.read_bytes()).hexdigest(),
             dataset_sha256=dataset_sha256,
             evaluation=evaluation,
+            threshold=self.threshold,
+            calibration=calibration,
         )
         temporary.replace(path)
         sidecar = path.with_suffix(path.suffix + ".json")
@@ -161,8 +187,19 @@ class FlakyClassifier:
                 )
             if not allow_demo and manifest.evaluation != "evaluated":
                 raise ModelUnavailable("Demonstration models are disabled in application inference")
-            if manifest.calibrated:
-                raise ModelUnavailable("This adapter does not implement a calibration artifact")
+            if manifest.calibrated or manifest.approval is not None:
+                if (
+                    manifest.calibration is None
+                    or not manifest.calibrated
+                    or manifest.evaluation != "evaluated"
+                    or manifest.approval is None
+                    or manifest.approval.candidate_sha256 != manifest.candidate_hash()
+                ):
+                    raise ModelUnavailable("Invalid calibration approval or stale threshold")
+            elif manifest.calibration is not None and not (
+                allow_demo and manifest.evaluation == "candidate"
+            ):
+                raise ModelUnavailable("Calibrated candidates require explicit approval")
             if hashlib.sha256(path.read_bytes()).hexdigest() != manifest.artifact_sha256:
                 raise ModelUnavailable("Model checksum mismatch")
             model = new_backend(verbose=False)
@@ -176,6 +213,7 @@ class FlakyClassifier:
                 f"Model artifact unavailable or invalid: {type(exc).__name__}"
             ) from exc
         self.model, self.manifest = model, manifest
+        self.threshold = manifest.threshold
 
     def get_feature_importance(self) -> dict[str, float]:
         if self.model is None:

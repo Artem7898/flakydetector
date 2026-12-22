@@ -13,6 +13,7 @@ from flakydetector.analyzer.ast_analyzer import ASTAnalyzer
 from flakydetector.analyzer.fixture_graph import resolve_fixtures
 from flakydetector.analyzer.fixture_parser import SHARED_SCOPES
 from flakydetector.analyzer.log_analyzer import LogAnalyzer
+from flakydetector.classifier.catboost_model import FlakyClassifier
 from flakydetector.classifier.feature_extractor import FeatureExtractor
 from flakydetector.models.domain import (
     AnalysisDiagnostic,
@@ -200,6 +201,7 @@ class AnalyzeService:
                 score = max(weighted, default=0.0) if source.ok else None
                 backend, model_score = ("rules", None)
                 ml_risk = False
+                probability = None
                 if use_ml and self.classifier is not None and source.ok:
                     features = FeatureExtractor().extract_from_patterns(
                         test.qualified_name,
@@ -209,6 +211,8 @@ class AnalyzeService:
                         selection.fixtures,
                     )
                     ml_risk, model_score = self.classifier.predict_single(features.features)
+                    if isinstance(self.classifier, FlakyClassifier) and not ds:
+                        probability = self.classifier.calibrated_probability(model_score)
                     backend = "ml"
                 static_risk = any(p.confidence >= 0.5 for p in selected)
                 verdict = (
@@ -235,6 +239,7 @@ class AnalyzeService:
                         diagnostics=ds,
                         backend_used=backend,
                         model_score=model_score,
+                        calibrated_probability=probability,
                         recommendations=tuple(
                             dict.fromkeys(p.fix_suggestion for p in selected if p.fix_suggestion)
                         ),
