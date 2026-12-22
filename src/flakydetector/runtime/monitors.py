@@ -346,11 +346,9 @@ class MonitorEngine:
             # Windows count first attempts of invocations, not all retries.
             window_groups: list[list[Attempt]] = []
             for group in groups:
-                first: dict[str, Attempt] = {}
-                for a in group:
-                    if a.invocation_id not in first or a.attempt < first[a.invocation_id].attempt:
-                        first[a.invocation_id] = a
-                ordered = sorted(first.values(), key=lambda a: a.started_at)[-self.window_size :]
+                ordered = sorted((a for a in group if a.attempt == 1), key=lambda a: a.started_at)[
+                    -self.window_size :
+                ]
                 if len(ordered) >= self.minimum:
                     window_groups.append(ordered)
             window = max(window_groups, key=lambda g: g[-1].started_at) if window_groups else []
@@ -361,7 +359,7 @@ class MonitorEngine:
                 "elevated_failure_rate",
                 window,
                 facts=(
-                    "Denominator: first terminal attempts per invocation; includes consistently failing tests.",
+                    "The window counts terminal outcomes of attempt 1, including consistently failing tests.",
                 ),
                 metrics={
                     "failures": failures if window else None,

@@ -28,15 +28,18 @@ def reliability_metrics(
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     attempts = attempts_from_events(events)
-    first: dict[str, Attempt] = {}
+    earliest: dict[str, Attempt] = {}
     last: dict[str, Attempt] = {}
     for a in attempts:
-        if a.invocation_id not in first or a.attempt < first[a.invocation_id].attempt:
-            first[a.invocation_id] = a
+        if a.invocation_id not in earliest or a.attempt < earliest[a.invocation_id].attempt:
+            earliest[a.invocation_id] = a
         if a.invocation_id not in last or a.attempt > last[a.invocation_id].attempt:
             last[a.invocation_id] = a
+    # Retention and partial imports can leave an invocation starting at a retry.
     terminal = [
-        a for a in first.values() if a.complete and a.outcome in {"passed", "failed", "error"}
+        a
+        for a in attempts
+        if a.attempt == 1 and a.complete and a.outcome in {"passed", "failed", "error"}
     ]
     final = [a for a in last.values() if a.complete and a.outcome in {"passed", "failed", "error"}]
     observations = MonitorEngine().evaluate(events)
@@ -54,7 +57,7 @@ def reliability_metrics(
         if any(len({a.run_id for a in group}) >= 2 for group in comparable_groups(rows))
     }
     retry_invocations = 0
-    for id_, a in first.items():
+    for id_, a in earliest.items():
         b = last[id_]
         if a.outcome in {"failed", "error"} and b.outcome == "passed" and (a.attempt < b.attempt):
             from flakydetector.runtime.monitors import compatible
@@ -105,12 +108,12 @@ def reliability_metrics(
         daily[day]["failures"] += a.outcome in {"failed", "error"}
     return {
         "schema_version": "1",
-        "population": "First terminal attempts per invocation; retries and expected outcomes are reported separately.",
+        "population": "First-attempt rates count only terminal outcomes of attempt 1. Final rates use the last recorded attempt.",
         "attempts": len(attempts),
         "runs": len({a.run_id for a in attempts}),
-        "invocations": len(first),
+        "invocations": len(last),
         "terminal_invocations": len(terminal),
-        "ignored_or_incomplete": len(first) - len(terminal),
+        "ignored_or_incomplete": len(last) - len(terminal),
         "first_attempt_failure_rate": sum(a.outcome in {"failed", "error"} for a in terminal)
         / len(terminal)
         if terminal
