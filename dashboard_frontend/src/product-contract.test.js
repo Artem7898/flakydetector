@@ -58,3 +58,17 @@ test('quarantine entries require ownership, expiry and version', () => {
   assert.throws(() => validateQuarantine({entries:[{...entry,owner:null}]}));
   assert.throws(() => validateQuarantine({entries:[{...entry,version:'1'}]}));
 });
+
+test('retry costs preserve unknown durations, coverage and denominators',async () => {
+  const {validateRanking} = await import('./product-contract.js');
+  const report = {schema_version:'1', status:'current', updated_at:stamp, pending:0, more:false,
+    coverage:{expected:1,runs:1,complete:0,partial:1,cancelled:0,unavailable:0,is_complete:false,scan_pending:false},
+    rows:[{nodeid:'x',runs:1,affected_runs:1,retry_seconds:null,window_size:null,window_failures:null,
+      first_observed:0,first_failures:0,first_rate:null,final_observed:1,final_failures:1,final_rate:1}]};
+  assert.equal(validateRanking(report).rows[0].first_rate,null);
+  assert.throws(() => validateRanking({...report,pending:1}));
+  assert.throws(() => validateRanking({...report,coverage:{...report.coverage,is_complete:true}}));
+  for (const change of [{nodeid:{}},{retry_seconds:-1},{first_rate:0},{window_size:3,window_failures:4}]) {
+    assert.throws(() => validateRanking({...report,rows:[{...report.rows[0],...change}]}));
+  }
+});

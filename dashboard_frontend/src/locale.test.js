@@ -6,7 +6,7 @@ import {runtimeLabel} from './runtime-labels.js';
 import {ru} from './ru.js';
 
 test('dashboard control text has a Russian translation and an English fallback', async () => {
-  for (const name of ['App', 'Results', 'Observed']) {
+  for (const name of ['App', 'Results', 'Observed', 'RetryCosts']) {
     const source = await readFile(new URL('./' + name + '.jsx', import.meta.url), 'utf8');
     for (const [, label] of source.matchAll(/\bt\(\s*'([^']+)'\s*,?\s*\)/g)) {
       assert.ok(Object.hasOwn(ru, label), label);

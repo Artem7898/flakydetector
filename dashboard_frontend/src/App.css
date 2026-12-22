@@ -169,3 +169,5 @@ footer { border-top: 1px solid var(--border); text-align: center; color: var(--m
   .metric { padding: .75rem; }
   .actions button, .mode-switch button { padding-inline: .5rem; }
 }
+.cost-report { margin-block: 1rem; min-width: 0; }
+.cost-report .daily-trend th[scope=row] { max-width: 25rem; min-width: 11rem; white-space: normal; overflow-wrap: anywhere; }
