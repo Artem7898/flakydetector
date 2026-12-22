@@ -60,6 +60,9 @@ class EvidenceStore:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS event_scope_cursor ON execution_events(workspace,repo,id)",
             )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS event_scope_run ON execution_events(workspace, repo, json_extract(payload, '$.run_id'), id)",
+            )
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:
@@ -124,23 +127,33 @@ class EvidenceStore:
         return (added, duplicates)
 
     def page(
-        self, *, workspace: str, repo: str, cursor: int = 0, limit: int = 1000
+        self,
+        *,
+        workspace: str,
+        repo: str,
+        cursor: int = 0,
+        limit: int = 1000,
+        run_id: str | None = None,
     ) -> tuple[list[ExecutionEvent], int | None]:
         if not 0 <= cursor <= MAX_EVENT_CURSOR or not 1 <= limit <= 10000:
             raise ValueError("Invalid event page")
         events: list[ExecutionEvent] = []
         page_bytes = 0
         last_cursor = cursor
+        # Select the run before applying either limit, so old history cannot
+        # invalidate a current test run. Both variants support indexed cursor scans.
+        run_filter = "" if run_id is None else "AND json_extract(payload, '$.run_id')=?"
+        run_params = () if run_id is None else (run_id,)
         with self.connection() as db:
             rows = db.execute(
-                """
+                f"""
                 SELECT id, length(CAST(payload AS BLOB)),
                     CASE WHEN length(CAST(payload AS BLOB)) <= ? THEN payload END
                 FROM execution_events
-                WHERE workspace=? AND repo=? AND id>?
+                WHERE workspace=? AND repo=? AND id>? {run_filter}
                 ORDER BY id LIMIT ?
                 """,
-                (MAX_EVENT_PAGE_BYTES, workspace, repo, cursor, limit + 1),
+                (MAX_EVENT_PAGE_BYTES, workspace, repo, cursor, *run_params, limit + 1),
             )
             for event_cursor, size, payload in rows:
                 if events and (len(events) == limit or page_bytes + size > MAX_EVENT_PAGE_BYTES):

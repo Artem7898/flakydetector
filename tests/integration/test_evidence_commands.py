@@ -74,3 +74,27 @@ def test_report_consumes_the_real_static_cli_output(tmp_path, capsys):
     assert gate["violations"] == ["static_risk_policy"]
     report.write_text(json.dumps({**json.loads(report.read_text()), "workspace": "different"}))
     assert command(db, *args) == 2
+
+
+def test_run_gate_filters_before_replay_limits(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    from flakydetector.runtime import store as storage
+
+    ledger = EvidenceStore(tmp_path / "ledger.db")
+    ledger.ingest(events("failed"), workspace="local")
+    monkeypatch.setattr(storage, "MAX_EVENT_PAGE_BYTES", 4000)
+
+    def run_pytest(command, *, env, check):
+        ledger.ingest(events(run=env["FLAKY_RUN_ID"]), workspace="local")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run_pytest)
+    assert command(ledger.path, "run", "--env-id", "local", "--image", "x", "--seed-id", "y") == 0
+    assert json.loads(capsys.readouterr().out)["metrics"]["first_attempt_failure_rate"] == 0
+    assert command(ledger.path, "report") == 2
+    assert command(ledger.path, "report", "--run-id", "r1") == 0
+    assert json.loads(capsys.readouterr().out)["metrics"]["first_attempt_failure_rate"] == 1
+    output = tmp_path / "old.jsonl"
+    assert command(ledger.path, "export", "--output", str(output), "--run-id", "r1") == 0
+    assert [json.loads(line)["run_id"] for line in output.read_text().splitlines()] == ["r1"] * 3

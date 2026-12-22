@@ -29,12 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     ingest.add_argument("file", type=Path)
     report = sub.add_parser("report")
     report.add_argument("--output", type=Path)
+    report.add_argument("--run-id", help="Replay only this execution run")
     report.add_argument("--policy", type=Path)
     report.add_argument(
         "--analysis", type=Path, help="Trusted flakydetector --format json report for --policy"
     )
     export = sub.add_parser("export")
     export.add_argument("--output", type=Path, required=True)
+    export.add_argument("--run-id", help="Export only this execution run")
     prune = sub.add_parser("prune")
     prune.add_argument("--retention-days", type=int, default=30)
     quarantine = sub.add_parser("quarantine")
@@ -148,7 +150,11 @@ def main(argv: list[str] | None = None) -> int:
                 next_page = 0
                 while True:
                     page, next_page = db.page(
-                        workspace=args.workspace, repo=args.repo, cursor=next_page, limit=1000
+                        workspace=args.workspace,
+                        repo=args.repo,
+                        cursor=next_page,
+                        limit=1000,
+                        run_id=args.run_id,
                     )
                     for event in page:
                         stream.write(
@@ -157,11 +163,14 @@ def main(argv: list[str] | None = None) -> int:
                     if next_page is None:
                         break
             return 0
-        events, cursor = db.page(workspace=args.workspace, repo=args.repo, limit=10000)
+        events, cursor = db.page(
+            workspace=args.workspace,
+            repo=args.repo,
+            limit=10000,
+            run_id=session if session is not None else args.run_id,
+        )
         if cursor is not None:
             raise ValueError("Offline replay count or byte limit exceeded; use paged export")
-        if session:
-            events = [e for e in events if e.run_id == session]
         observations = MonitorEngine().evaluate(events)
         entries = qs.list(args.workspace, args.repo)
         result: dict[str, Any] = {

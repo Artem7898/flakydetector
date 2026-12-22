@@ -146,3 +146,28 @@ def test_lifecycle_decodes_only_rows_in_the_requested_repository(tmp_path, monke
 
     monkeypatch.setattr(LifecycleEvent, "model_validate_json", validate_scoped_row)
     assert store.list("local", event.repo) == (event,)
+
+
+def test_run_scope_is_applied_before_page_and_replay_limits(tmp_path, monkeypatch):
+    path = tmp_path / "filtered.db"
+    db = EvidenceStore(path)
+    db.ingest(events("failed") + events(run="second"), workspace="local")
+    monkeypatch.setattr(storage, "MAX_EVENT_PAGE_BYTES", 4000)
+    with new_client(path) as client:
+        params = {"repo": "a/b", "run_id": "second"}
+        first = client.get("/api/v1/events", params={**params, "limit": 1}).json()
+        second = client.get(
+            "/api/v1/events", params={**params, "cursor": first["next_cursor"]}
+        ).json()
+        assert [r["run_id"] for r in first["events"] + second["events"]] == ["second"] * 3
+        assert second["next_cursor"] is None
+        assert (
+            client.get("/api/v1/monitors", params=params).json()["attempts"][0]["run_id"]
+            == "second"
+        )
+        assert (
+            client.get("/api/v1/stats/a/b", params=params).json()["metrics"][
+                "first_attempt_failure_rate"
+            ]
+            == 0
+        )

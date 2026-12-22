@@ -212,10 +212,16 @@ class EventUpload(ValueModel):
 
 
 def read_event_page(
-    db: EvidenceStore, *, workspace: str, repo: str, cursor: int = 0, limit: int
+    db: EvidenceStore,
+    *,
+    workspace: str,
+    repo: str,
+    cursor: int = 0,
+    limit: int,
+    run_id: str | None = None,
 ) -> tuple[list[ExecutionEvent], int | None]:
     try:
-        return db.page(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
+        return db.page(workspace=workspace, repo=repo, cursor=cursor, limit=limit, run_id=run_id)
     except EventSizeLimit as exc:
         raise HTTPException(413, str(exc)) from None
 
@@ -248,12 +254,13 @@ def events_page(
     workspace: str = "local",
     cursor: int = Query(0, ge=0, le=MAX_EVENT_CURSOR),
     limit: int = Query(1000, ge=1, le=10000),
+    run_id: str | None = Query(None, min_length=1, max_length=128),
 ) -> dict[str, Any]:
     from flakydetector.dashboard.main import require
 
     principal = require(request, "events:read", workspace)
     events, next_cursor = read_event_page(
-        store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit
+        store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit, run_id=run_id
     )
     if not principal.permits("source:read", workspace):
         events = [e.model_copy(update={"traceback": None}) for e in events]
@@ -261,12 +268,19 @@ def events_page(
 
 
 @router.get("/monitors")
-def monitors(request: Request, repo: str, workspace: str = "local") -> dict[str, Any]:
+def monitors(
+    request: Request,
+    repo: str,
+    workspace: str = "local",
+    run_id: str | None = Query(None, min_length=1, max_length=128),
+) -> dict[str, Any]:
     from flakydetector.dashboard.main import require
     from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 
     require(request, "events:read", workspace)
-    events, cursor = read_event_page(store(request), workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(
+        store(request), workspace=workspace, repo=repo, limit=10000, run_id=run_id
+    )
     if cursor is not None:
         raise HTTPException(
             413, "History exceeds replay count or byte limit; use a bounded offline evaluation"
@@ -280,7 +294,12 @@ def monitors(request: Request, repo: str, workspace: str = "local") -> dict[str,
 
 
 @router.get("/stats/{repo:path}")
-def repository_stats(repo: str, request: Request, workspace: str = "local") -> dict[str, Any]:
+def repository_stats(
+    repo: str,
+    request: Request,
+    workspace: str = "local",
+    run_id: str | None = Query(None, min_length=1, max_length=128),
+) -> dict[str, Any]:
     from flakydetector.dashboard.main import require
     from flakydetector.governance.lifecycle import LifecycleStore
     from flakydetector.governance.quarantine import QuarantineStore
@@ -288,7 +307,7 @@ def repository_stats(repo: str, request: Request, workspace: str = "local") -> d
 
     require(request, "events:read", workspace)
     db = store(request)
-    events, cursor = read_event_page(db, workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(db, workspace=workspace, repo=repo, limit=10000, run_id=run_id)
     if cursor is not None:
         raise HTTPException(
             413, "History exceeds replay count or byte limit; select an offline window"
