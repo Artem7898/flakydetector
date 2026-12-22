@@ -10,6 +10,7 @@ from pathlib import Path, PurePath, PurePosixPath
 from flakydetector.analyzer.fixture_parser import FixtureParser
 from flakydetector.analyzer.syntax import (
     Function,
+    argument,
     character_column,
     dotted,
     imports,
@@ -387,18 +388,62 @@ class FlakyPatternVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self.current.mocks.intersection_update(before)
 
-    def visit_While(self, node: ast.While) -> None:
-        self.visit(node.test)
+    def _loop_body(self, node: ast.While | ast.For | ast.AsyncFor) -> None:
         before = self.current.mocks.copy()
-        if not (isinstance(node.test, ast.Constant) and (not node.test.value)):
-            self._block(node.body)
+        start = len(self.matches)
+        self._block(node.body)
+        # Reuse reachable unmocked waits so both rules agree on zero sleeps and dead code.
+        if self.current.name and any(
+            p.pattern_type in {"time_sleep", "async_sleep"}
+            and p.location.function_name == self.current.name
+            for p in self.matches[start:]
+        ):
+            self.add(
+                node,
+                "fixed_sleep_polling",
+                C.TIMING_DEPENDENCY,
+                S.MEDIUM,
+                "Polling loop contains time-based waiting; completion budget is not established",
+                0.8,
+                "Wait for a condition with a monotonic deadline and retain timeout diagnostics",
+            )
         self.current.mocks.intersection_update(before)
         self._block(node.orelse)
 
+    def _clock_comparison(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.BoolOp):
+            return any(self._clock_comparison(value) for value in expr.values)
+        if not isinstance(expr, ast.Compare):
+            return False
+        for node in scope_nodes(expr):
+            if isinstance(node, ast.Call):
+                name = resolve(node.func, self.current.aliases)
+                if name in {"time.time", "time.time_ns"} and not self._mock_applies(
+                    node.func, name
+                ):
+                    return True
+        return False
+
+    def visit_While(self, node: ast.While) -> None:
+        self.visit(node.test)
+        if isinstance(node.test, ast.Constant) and not node.test.value:
+            self._block(node.orelse)
+            return
+        if self.current.name and self._clock_comparison(node.test):
+            self.add(
+                node.test,
+                "wall_clock_polling",
+                C.TIMING_DEPENDENCY,
+                S.MEDIUM,
+                "The loop condition compares a wall clock that can jump during execution",
+                0.8,
+                "For elapsed time, compute and check the deadline with the same monotonic clock",
+            )
+        self._loop_body(node)
+
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
-        before = self.current.mocks.copy()
-        self.generic_visit(node)
-        self.current.mocks.intersection_update(before)
+        self.visit(node.iter)
+        self._loop_body(node)
 
     def visit_Match(self, node: ast.Match) -> None:
         self.visit(node.subject)
@@ -432,6 +477,13 @@ class FlakyPatternVisitor(ast.NodeVisitor):
             name = raw_name
         if self.current.name:
             if name in {"time.sleep", "asyncio.sleep"}:
+                delay = argument(node, 0, "delay")
+                yields_control = (
+                    name == "asyncio.sleep" and isinstance(delay, ast.Constant) and delay.value == 0
+                )
+                if yields_control or self._mock_applies(node.func, name):
+                    self.generic_visit(node)
+                    return
                 self.add(
                     node,
                     "async_sleep" if name == "asyncio.sleep" else "time_sleep",
@@ -590,11 +642,8 @@ class FlakyPatternVisitor(ast.NodeVisitor):
                 0.65,
                 "Sort only when order is part of the assertion",
             )
-        before = self.current.mocks.copy()
         self.visit(node.iter)
-        self._block(node.body)
-        self.current.mocks.intersection_update(before)
-        self._block(node.orelse)
+        self._loop_body(node)
 
     def visit_Compare(self, node: ast.Compare) -> None:
         if (

@@ -141,7 +141,6 @@ def enrich_patterns(
     lines = source.splitlines()
 
     def analyze(function: Function, qualified: str, class_name: str | None) -> None:
-        nonlocal result
         aliases = {**module_aliases, **imports(function)}
         args = {
             a.arg
@@ -399,22 +398,13 @@ def enrich_patterns(
                         state = block(st.body, state.copy()).merge(block(st.orelse, state.copy()))
                     continue
                 if isinstance(st, (ast.For, ast.AsyncFor, ast.While)):
-                    loop_nodes = list(scope_nodes(st))
-                    if any(
-                        (
-                            isinstance(n, ast.Call)
-                            and resolve(n.func, aliases) in {"time.sleep", "asyncio.sleep"}
-                            for n in loop_nodes
-                        ),
+                    if (
+                        isinstance(st, ast.While)
+                        and isinstance(st.test, ast.Constant)
+                        and not st.test.value
                     ):
-                        add(
-                            st,
-                            "fixed_sleep_polling",
-                            C.TIMING_DEPENDENCY,
-                            S.MEDIUM,
-                            "Polling loop contains time-based waiting; completion budget is not established",
-                            "Wait for a condition with a monotonic deadline and retain timeout diagnostics",
-                        )
+                        state = block(st.orelse, state)
+                        continue
                     state = state.merge(block(st.body, state.copy()))
                     state = block(st.orelse, state)
                     continue
@@ -495,26 +485,6 @@ def enrich_patterns(
                 "No guaranteed completion/cleanup of this background handle was resolved",
                 "Await/join completion on every exit path; cancel then await tasks during cleanup",
             )
-        # A zero-duration sleep yields to the loop; do not call it a timing wait.
-        zero_lines = {
-            (n.lineno, character_column(lines, n.lineno, n.col_offset))
-            for n in nodes
-            if isinstance(n, ast.Call)
-            and resolve(n.func, aliases) == "asyncio.sleep"
-            and n.args
-            and isinstance(n.args[0], ast.Constant)
-            and (n.args[0].value == 0)
-        }
-        result = [
-            p
-            for p in result
-            if not (
-                p.location.function_name == qualified
-                and p.location.class_name == class_name
-                and (p.pattern_type == "async_sleep")
-                and ((p.location.line_start, p.location.column_start) in zero_lines)
-            )
-        ]
 
     def walk(body: list[ast.stmt], parents: str = "", cls: str | None = None) -> None:
         for st in body:

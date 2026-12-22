@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-RULESET_VERSION = "3.0.0"
+RULESET_VERSION = "3.1.0"
 FINGERPRINT_VERSION = "2"
 
 
@@ -25,6 +25,7 @@ RULES: dict[str, Rule] = {
     ),
     "time_sleep": Rule("FD-TIME-001", "Fixed time delay"),
     "datetime_now": Rule("FD-TIME-002", "Wall-clock dependency"),
+    "wall_clock_polling": Rule("FD-TIME-003", "Polling uses a wall-clock deadline"),
     "async_sleep": Rule("FD-ASYNC-001", "Time-based async waiting"),
     "concurrent_tasks": Rule("FD-ASYNC-002", "Concurrent scheduling (advisory)"),
     "orphan_task": Rule("FD-ASYNC-003", "Task completion is not guaranteed"),
