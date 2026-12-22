@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from flakydetector.reporting.catalog import FINGERPRINT_VERSION
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -188,7 +190,7 @@ class SourceSnapshot(ValueModel):
 
 class StaticFinding(ValueModel):
     finding_id: str = Field(pattern="^[0-9a-f]{64}$")
-    fingerprint_version: str = "1"
+    fingerprint_version: str = FINGERPRINT_VERSION
     rule_id: str
     rule_version: str
     title: str
@@ -204,6 +206,7 @@ class StaticFinding(ValueModel):
 
 
 class AnalysisResponse(ValueModel):
+    custom_rule_versions: dict[str, str] = Field(default_factory=dict)
     schema_version: str = "3.0.0"
     findings: tuple[StaticFinding, ...] = ()
     source_digests: dict[str, str] = Field(default_factory=dict)
@@ -227,7 +230,21 @@ class AnalysisResponse(ValueModel):
     collected_tests: int | None = Field(default=None, ge=0)
     discovery_mode: Literal["static_default_pytest"] = "static_default_pytest"
     unique_risk_locations: int = Field(default=0, ge=0)
-    tests_with_risk: int = Field(default=0, ge=0)
+    tests_with_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Test candidates whose verdict is risk_detected, including attributed logs",
+    )
+    tests_with_static_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Affected candidates with a static pattern at or above the confidence cutoff",
+    )
+    tests_with_model_risk: int = Field(
+        default=0,
+        ge=0,
+        description="Affected candidates with a positive classifier decision, possibly overlapping static findings",
+    )
     evidence_links: int = Field(default=0, ge=0)
     diagnostic_groups: int = Field(default=0, ge=0)
     results: tuple[TestAnalysisResult, ...]

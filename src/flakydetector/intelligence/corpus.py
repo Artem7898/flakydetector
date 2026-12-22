@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Literal, TypedDict
 
@@ -16,6 +17,7 @@ from flakydetector.reporting.findings import digest
 
 class EvaluationRow(TypedDict):
     case_id: str
+    rule_id: str
     repo: str
     split: str
     expected: bool
@@ -52,6 +54,25 @@ class CorpusCase(ValueModel):
         return self
 
 
+def _counts(rows: Sequence[EvaluationRow]) -> dict[str, int | float | None]:
+    """Only complete analyses enter the matrix. Keep missing evidence visible."""
+    complete = [row for row in rows if row["analysis_complete"]]
+    tp = sum(row["detected"] and row["expected"] for row in complete)
+    fp = sum(row["detected"] and not row["expected"] for row in complete)
+    fn = sum(not row["detected"] and row["expected"] for row in complete)
+    full = len(complete) == len(rows)
+    return {
+        "heldout_cases": len(rows),
+        "analysis_coverage": len(complete) / len(rows),
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tn": len(complete) - tp - fp - fn,
+        "precision": tp / (tp + fp) if full and tp + fp else None,
+        "recall": tp / (tp + fn) if full and tp + fn else None,
+    }
+
+
 def evaluate_corpus(cases: Sequence[CorpusCase], *, independent: bool = True) -> dict[str, object]:
     if not cases or len({case.id for case in cases}) != len(cases):
         raise ValueError("Corpus must be nonempty with unique case IDs")
@@ -77,6 +98,7 @@ def evaluate_corpus(cases: Sequence[CorpusCase], *, independent: bool = True) ->
         evaluated.append(
             {
                 "case_id": case.id,
+                "rule_id": case.rule_id,
                 "repo": case.repository,
                 "split": case.split,
                 "expected": case.expected_static_risk,
@@ -87,20 +109,17 @@ def evaluate_corpus(cases: Sequence[CorpusCase], *, independent: bool = True) ->
     test = [row for row in evaluated if row["split"] == "test"]
     if not test:
         raise ValueError("A held-out test split is required")
-    tp = sum(row["detected"] and row["expected"] for row in test)
-    fp = sum(row["detected"] and (not row["expected"]) for row in test)
-    fn = sum(not row["detected"] and row["expected"] for row in test)
-    complete = all(row["analysis_complete"] for row in test)
+    by_rule: dict[str, list[EvaluationRow]] = defaultdict(list)
+    for row in test:
+        by_rule[row["rule_id"]].append(row)
     return {
         "schema_version": "1",
         "ruleset_version": RULESET_VERSION,
         "dataset_hash": digest([case.model_dump(mode="json") for case in cases]),
         "independent_review_attested": independent,
         "evaluation_kind": "reviewed_static_corpus" if independent else "synthetic_regression_only",
-        "heldout_cases": len(test),
-        "analysis_coverage": sum(row["analysis_complete"] for row in test) / len(test),
-        "precision": tp / (tp + fp) if complete and tp + fp else None,
-        "recall": tp / (tp + fn) if complete and tp + fn else None,
+        **_counts(test),
+        "by_rule": {rule_id: _counts(rows) for rule_id, rows in sorted(by_rule.items())},
         "results": evaluated,
         "limitations": [
             "Review flags are reviewer attestations, not automatically verified scientific independence.",

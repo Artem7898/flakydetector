@@ -1,8 +1,10 @@
 # HTTP API 3.0.0
 
-Use the running service's `/api/docs` or `/api/openapi.json` for the exact Pydantic schemas.
+The analysis and feature schemas use version 3.0.0. The OpenAPI `info.version` and
+`/health` report application version {{ release }}. Inspect the running service at
+`/api/docs` or download `/api/openapi.json` for the request and response models.
 Frontend and backend must be upgraded together. Paths below are prefixed by `/api/v1`.
-Every sensitive route is workspace-scoped; tokens carry capabilities. In local mode, loopback
+Each sensitive route checks the capabilities granted for the workspace. In local mode, loopback
 operator access is convenient, but source return is still disabled unless explicitly enabled.
 
 | Method/path | Capability | Contract |
@@ -10,43 +12,93 @@ operator access is convenient, but source return is still disabled unless explic
 | POST /analyze | analyze + findings:read | file_content, file_path, optional log_content/use_ml_classifier |
 | POST /analyze/file | analyze + findings:read | bounded .py multipart file |
 | POST /analyze/directory | analyze + findings:read | bounded .zip, processed in killable child |
-| POST /export | export; source:read additionally for source | analysis, format=json/sarif, include_source, confirm_source |
+| POST /export | export and, for source, source:read | analysis, format=json/sarif, include_source, confirm_source |
 | POST /events | events:write | Up to 2,000 versioned events, 256 KiB of canonical JSON per event. ID conflicts return 409 and oversized events return 413. |
-| GET /events | events:read | Takes repo, cursor and limit. A page contains up to 10,000 events and 4 MB of stored JSON. Use next_cursor to continue. A legacy row larger than the page limit returns 413. |
-| GET /monitors | events:read | Observations and attempts for the repository. A history over 10,000 events or 4 MB of stored JSON returns 413. |
-| GET /stats/{repo} | events:read | Explicit populations, nullable metrics and exploratory changes. The same replay limits apply. |
+| GET /events | events:read | Takes repo, cursor, limit and optional run_id. A page contains up to 10,000 events and 4 MB of stored JSON. Use next_cursor to continue. A legacy row larger than the page limit returns 413. |
+| GET /monitors | events:read | Observations and attempts for repo, optionally filtered by run_id. A history over 10,000 events or 4 MB of stored JSON returns 413. |
+| GET /stats/{repo} | events:read | Nullable metrics and exploratory changes with optional run_id. The same replay limits apply. |
+| GET /rollup | events:read | Repository totals by UTC completion day. Takes repo, optional date cursor and limit. |
 | POST /quarantine | quarantine:write | repo/nodeid/source_hash/owner/issue/reason/ttl_days |
-| GET /quarantine | events:read | repo; exact scoped entries |
+| GET /quarantine | events:read | Exact entries for repo |
 | POST /quarantine/{id}/renew | quarantine:write | expected_version, reason, ttl_days |
 | POST /quarantine/{id}/revoke | quarantine:write | expected_version, reason |
 | GET /quarantine/{id}/audit | events:read | versioned actor/entry audit |
-| POST /lifecycle | lifecycle:write | finding lifecycle/review events; actor set by server. A verified offline review is required for independent precision metrics. |
+| POST /lifecycle | lifecycle:write | The server sets the actor for lifecycle and review events. A verified offline review is required for independent precision metrics. |
 
-`workspace=local` is the query default. HTTP history needs `--evidence-db` or `FLAKY_EVIDENCE_DB`;
-without it, history endpoints return 503 instead of invented metrics. Ordinary ingest does not
+`workspace=local` is the query default. HTTP history needs `--evidence-db` or `FLAKY_EVIDENCE_DB`.
+Without a database, history endpoints return 503. Ordinary ingest does not
 accept arbitrary collector identities or external infrastructure corroboration.
-`/features/importance` and `/search_similar` currently return 503 with a bounded explanation;
-use offline model reports/adapters until isolated provider serving is implemented.
+`/features/importance` and `/search_similar` currently return 503 with an explanation.
+Use offline model reports/adapters until isolated provider serving is implemented.
+
+## Paging and replay
+
+For raw events request `GET /api/v1/events?repo=owner/project&limit=1000`. The initial
+cursor is 0. Pass back the integer `next_cursor` unchanged, keeping the same workspace,
+repository and optional `run_id`. Stop only at null. A short page can mean the 4 MB
+byte limit was reached. The cursor tracks insertion order and gaps can follow retention.
+
+If a complete replay returns 413, select a run with `run_id` on `/events`, `/monitors`
+or `/stats/{repo}`. The server filters events before applying the limits. Lifecycle
+and quarantine counts in statistics still cover the repository. For trends across
+many runs use `GET /api/v1/rollup?repo=owner/project&limit=1`. A sample response follows.
+
+```json
+{
+  "schema_version": "1",
+  "daily": [
+    {"date": "2026-03-15", "events": 6, "runs": 1, "calls": 2, "failed_calls": 1, "failed_call_rate": 0.5}
+  ],
+  "next_cursor": "2026-03-15"
+}
+```
+
+The next request uses `cursor=2026-03-15` to read days strictly before that date.
+The page size defaults to 90 days with data, with an allowed range of 1–365.
+The most recent UTC day comes first. A null cursor ends the sequence.
+These queries see current data. Refresh from the first page after importing older events.
+
+Each day counts event rows and distinct runs with events on that day. Calls include
+every non-expected call phase with outcome passed, failed, error or rerun. Failed calls
+count the last three outcomes. The ratio is null when there are no eligible calls.
+A failed retry followed by success contributes two calls and one failure. First-attempt
+rates and comparisons across runs require [complete replay](MONITORS.md).
 
 ## Analysis response
 
 The response preserves explicit file/candidate/evidence counts, diagnostics and request identity.
 `findings` is the canonical versioned static IR. Each finding has rule ID/version, stable identity,
 location including Unicode columns, test associations, facts, limitations and suggestions.
+`tests_with_risk` counts test candidates whose verdict is `risk_detected`, including
+attributed log evidence. The static and model counts (`tests_with_static_risk` and
+`tests_with_model_risk`) may overlap, so adding them can double-count a test.
 Snapshots and snippets are disabled by default. Digests identify original source without returning
 it. With permitted redacted viewing, `source_access`, `source_expires_at` and `source_grant` describe
-an expiring projection; a redacted content hash need not equal the original digest.
+an expiring projection. A redacted content hash can differ from the original digest.
 
 `risk_detected` is static evidence. Runtime observations come from separate events/monitors.
 The UI never infers an observed flake from a high risk score. Matching static evidence by exact
-source-file hash is a content association, not authenticated repo identity or causal attribution.
+source-file hash is a content association. It cannot establish repository identity or causation.
 
 ## Errors and exports
 
-401 missing/invalid token; 403 missing scope or workspace; 408 request body deadline; 410 expired source view;
-413 input/replay limit; 422 invalid/incomplete input; 503 unavailable history/capacity;
-504 hard analysis deadline. Pydantic errors do not echo submitted values. Structured analysis
-errors use the same source policy as success. Sensitive responses use Cache-Control: no-store.
+| HTTP | Meaning |
+|---|---|
+| 400 | Invalid request or local host |
+| 401 | Missing or invalid token |
+| 403 | Missing scope, workspace grant or required confirmation |
+| 408 | Request body deadline exceeded |
+| 409 | Conflicting event ID or quarantine version |
+| 410 | Expired source view |
+| 413 | Input or replay limit exceeded |
+| 422 | Invalid request or failed analysis |
+| 503 | History, capacity or optional service unavailable |
+| 504 | Worker deadline exceeded |
+
+Check the type of `detail` on a 422 response. The analysis endpoints return a string
+for validation errors and may return an `AnalysisResponse` object for a failed analysis.
+The latter uses the same source policy as a successful response. Neither case uses
+FastAPI's default array of validation errors. Sensitive responses use `Cache-Control: no-store`.
 
 Export JSON returns `classification` and `analysis`. SARIF returns a source-free SARIF object.
 Source-bearing export requires an unmodified server grant, source permission and confirmation.

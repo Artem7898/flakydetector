@@ -2,32 +2,65 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from pydantic import Field
 
-from flakydetector.dashboard.models import AnalysisRequest
+from flakydetector.dashboard.context import context, require
+from flakydetector.dashboard.models import (
+    AnalysisError,
+    AnalysisRequest,
+    ErrorResponse,
+    EventPage,
+    MonitorReport,
+    RepositoryStats,
+)
+from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore
 from flakydetector.input import InputError, decode
 from flakydetector.models.domain import AnalysisResponse, ValueModel
-from flakydetector.runtime.models import ExecutionEvent
+from flakydetector.runtime.models import ExecutionEvent, RollupPage
 from flakydetector.runtime.store import (
     MAX_EVENT_CURSOR,
     EventConflict,
     EventSizeLimit,
     EvidenceStore,
 )
+from flakydetector.runtime.upload import UploadReceipt
 from flakydetector.security.grants import issue_source_grant, verify_source_grant
 from flakydetector.security.privacy import safe_path
 from flakydetector.security.projection import project_response
 
-router = APIRouter()
+router = APIRouter(
+    responses={
+        400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        422: {"model": ErrorResponse, "description": "Invalid input or policy constraint"},
+        503: {"model": ErrorResponse, "description": "Service or resource unavailable"},
+    }
+)
+
+REPLAY_ERRORS: dict[int | str, dict[str, Any]] = {
+    413: {"model": ErrorResponse, "description": "History exceeds the replay limit"},
+}
+POST_ERRORS: dict[int | str, dict[str, Any]] = {
+    408: {"model": ErrorResponse},
+    413: {"model": ErrorResponse, "description": "Input exceeds the supported size"},
+}
+UPDATE_ERRORS: dict[int | str, dict[str, Any]] = {
+    **POST_ERRORS,
+    409: {"model": ErrorResponse, "description": "Event ID or version conflict"},
+}
+ANALYSIS_ERRORS: dict[int | str, dict[str, Any]] = {
+    **POST_ERRORS,
+    422: {"model": AnalysisError, "description": "Invalid request or analysis error"},
+    504: {"model": ErrorResponse},
+}
 
 
 def store(request: Request) -> EvidenceStore:
-    from flakydetector.dashboard.main import context
-
     path = context(request).settings.evidence_db
     if path is None:
         raise HTTPException(503, "Execution history is not configured; no history is inferred")
@@ -44,8 +77,6 @@ async def analyze_sources(
     log: str = "",
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     principal = require(request, "analyze", workspace)
     require(request, "findings:read", workspace)
     ctx = context(request)
@@ -63,7 +94,7 @@ async def analyze_sources(
     return projected
 
 
-@router.post("/analyze", response_model=AnalysisResponse)
+@router.post("/analyze", response_model=AnalysisResponse, responses=ANALYSIS_ERRORS)
 async def analyze_code(
     payload: AnalysisRequest,
     request: Request,
@@ -81,7 +112,7 @@ async def analyze_code(
     )
 
 
-@router.post("/analyze/file", response_model=AnalysisResponse)
+@router.post("/analyze/file", response_model=AnalysisResponse, responses=ANALYSIS_ERRORS)
 async def analyze_file(
     request: Request,
     file: Annotated[UploadFile, File()],
@@ -89,8 +120,6 @@ async def analyze_file(
     include_source: bool = False,
     use_ml: bool = False,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     require(request, "analyze", workspace)
     ctx = context(request)
     try:
@@ -114,7 +143,7 @@ async def analyze_file(
         await file.close()
 
 
-@router.post("/analyze/directory", response_model=AnalysisResponse)
+@router.post("/analyze/directory", response_model=AnalysisResponse, responses=ANALYSIS_ERRORS)
 async def analyze_archive(
     request: Request,
     file: Annotated[UploadFile, File()],
@@ -122,8 +151,6 @@ async def analyze_archive(
     include_source: bool = False,
     use_ml: bool = False,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     require(request, "analyze", workspace)
     ctx = context(request)
     try:
@@ -155,10 +182,8 @@ class ExportRequest(ValueModel):
     format: str = "json"
 
 
-@router.post("/export")
+@router.post("/export", responses={**POST_ERRORS, 410: {"model": ErrorResponse}})
 def export_report(payload: ExportRequest, request: Request, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import context, require
-
     principal = require(request, "export", workspace)
     if payload.analysis.workspace != workspace:
         raise HTTPException(403, "Workspace mismatch")
@@ -212,20 +237,24 @@ class EventUpload(ValueModel):
 
 
 def read_event_page(
-    db: EvidenceStore, *, workspace: str, repo: str, cursor: int = 0, limit: int
+    db: EvidenceStore,
+    *,
+    workspace: str,
+    repo: str,
+    cursor: int = 0,
+    limit: int,
+    run_id: str | None = None,
 ) -> tuple[list[ExecutionEvent], int | None]:
     try:
-        return db.page(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
+        return db.page(workspace=workspace, repo=repo, cursor=cursor, limit=limit, run_id=run_id)
     except EventSizeLimit as exc:
         raise HTTPException(413, str(exc)) from None
 
 
-@router.post("/events")
+@router.post("/events", response_model=UploadReceipt, responses=UPDATE_ERRORS)
 def ingest_events(
     payload: EventUpload, request: Request, workspace: str = "local"
 ) -> dict[str, int]:
-    from flakydetector.dashboard.main import require
-
     require(request, "events:write", workspace)
     if any(e.collector != "pytest" or e.corroboration_id for e in payload.events):
         # Independent infrastructure confirmation is not accepted via a normal recorder key.
@@ -241,32 +270,50 @@ def ingest_events(
     return {"added": added, "duplicates": duplicates}
 
 
-@router.get("/events")
+@router.get("/events", response_model=EventPage, responses=REPLAY_ERRORS)
 def events_page(
     request: Request,
     repo: str,
     workspace: str = "local",
     cursor: int = Query(0, ge=0, le=MAX_EVENT_CURSOR),
     limit: int = Query(1000, ge=1, le=10000),
+    run_id: str | None = Query(None, min_length=1, max_length=128),
 ) -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
-
     principal = require(request, "events:read", workspace)
     events, next_cursor = read_event_page(
-        store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit
+        store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit, run_id=run_id
     )
     if not principal.permits("source:read", workspace):
         events = [e.model_copy(update={"traceback": None}) for e in events]
     return {"events": events, "next_cursor": next_cursor}
 
 
-@router.get("/monitors")
-def monitors(request: Request, repo: str, workspace: str = "local") -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
+@router.get("/rollup")
+def repository_rollup(
+    request: Request,
+    repo: str,
+    workspace: str = "local",
+    cursor: Annotated[date | None, Query(description="Return UTC days before this date")] = None,
+    limit: int = Query(90, ge=1, le=365),
+) -> RollupPage:
+    """Count non-expected passed, failed, error and rerun calls, including retries."""
+    require(request, "events:read", workspace)
+    return store(request).rollup(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
+
+
+@router.get("/monitors", response_model=MonitorReport, responses=REPLAY_ERRORS)
+def monitors(
+    request: Request,
+    repo: str,
+    workspace: str = "local",
+    run_id: str | None = Query(None, min_length=1, max_length=128),
+) -> dict[str, Any]:
     from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 
     require(request, "events:read", workspace)
-    events, cursor = read_event_page(store(request), workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(
+        store(request), workspace=workspace, repo=repo, limit=10000, run_id=run_id
+    )
     if cursor is not None:
         raise HTTPException(
             413, "History exceeds replay count or byte limit; use a bounded offline evaluation"
@@ -279,16 +326,19 @@ def monitors(request: Request, repo: str, workspace: str = "local") -> dict[str,
     }
 
 
-@router.get("/stats/{repo:path}")
-def repository_stats(repo: str, request: Request, workspace: str = "local") -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
+@router.get("/stats/{repo:path}", response_model=RepositoryStats, responses=REPLAY_ERRORS)
+def repository_stats(
+    repo: str,
+    request: Request,
+    workspace: str = "local",
+    run_id: str | None = Query(None, min_length=1, max_length=128),
+) -> dict[str, Any]:
     from flakydetector.governance.lifecycle import LifecycleStore
-    from flakydetector.governance.quarantine import QuarantineStore
     from flakydetector.intelligence.metrics import change_points, reliability_metrics
 
     require(request, "events:read", workspace)
     db = store(request)
-    events, cursor = read_event_page(db, workspace=workspace, repo=repo, limit=10000)
+    events, cursor = read_event_page(db, workspace=workspace, repo=repo, limit=10000, run_id=run_id)
     if cursor is not None:
         raise HTTPException(
             413, "History exceeds replay count or byte limit; select an offline window"
@@ -313,10 +363,8 @@ class QuarantineRequest(ValueModel):
     ttl_days: int = Field(default=7, ge=1, le=30)
 
 
-@router.post("/quarantine")
+@router.post("/quarantine", response_model=QuarantineEntry, responses=POST_ERRORS)
 def add_quarantine(payload: QuarantineRequest, request: Request, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     now = datetime.now(UTC)
@@ -331,20 +379,17 @@ def add_quarantine(payload: QuarantineRequest, request: Request, workspace: str 
     return entry
 
 
-@router.get("/quarantine")
+@router.get("/quarantine", response_model=dict[str, list[QuarantineEntry]])
 def quarantine_list(request: Request, repo: str, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     require(request, "events:read", workspace)
     return {"entries": QuarantineStore(store(request)).list(workspace, repo)}
 
 
-@router.post("/lifecycle")
+@router.post("/lifecycle", responses=POST_ERRORS)
 def append_lifecycle(
     payload: dict[str, Any], request: Request, workspace: str = "local"
 ) -> dict[str, bool]:
-    from flakydetector.dashboard.main import require
     from flakydetector.governance.lifecycle import LifecycleEvent, LifecycleStore
 
     actor = require(request, "lifecycle:write", workspace)
@@ -356,10 +401,8 @@ def append_lifecycle(
     return {"added": LifecycleStore(store(request)).append(event, actor=actor.subject)}
 
 
-@router.get("/features/importance")
+@router.get("/features/importance", status_code=503, response_model=ErrorResponse)
 def feature_importance(request: Request, workspace: str = "local") -> None:
-    from flakydetector.dashboard.main import require
-
     require(request, "findings:read", workspace)
     raise HTTPException(
         503,
@@ -367,12 +410,10 @@ def feature_importance(request: Request, workspace: str = "local") -> None:
     )
 
 
-@router.get("/search_similar")
+@router.get("/search_similar", status_code=503, response_model=ErrorResponse)
 def search_similar(
     request: Request, query: str = Query(min_length=1, max_length=2000), workspace: str = "local"
 ) -> None:
-    from flakydetector.dashboard.main import require
-
     require(request, "findings:read", workspace)
     raise HTTPException(
         503,
@@ -386,12 +427,12 @@ class QuarantineUpdate(ValueModel):
     ttl_days: int = Field(default=7, ge=1, le=30)
 
 
-@router.post("/quarantine/{entry_id}/renew")
+@router.post(
+    "/quarantine/{entry_id}/renew", response_model=QuarantineEntry, responses=UPDATE_ERRORS
+)
 def renew_quarantine(
     entry_id: str, payload: QuarantineUpdate, request: Request, workspace: str = "local"
 ) -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     now = datetime.now(UTC)
@@ -411,12 +452,12 @@ def renew_quarantine(
         ) from None
 
 
-@router.post("/quarantine/{entry_id}/revoke")
+@router.post(
+    "/quarantine/{entry_id}/revoke", response_model=QuarantineEntry, responses=UPDATE_ERRORS
+)
 def revoke_quarantine(
     entry_id: str, payload: QuarantineUpdate, request: Request, workspace: str = "local"
 ) -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     try:
@@ -434,9 +475,6 @@ def revoke_quarantine(
 @router.get("/quarantine/{entry_id}/audit")
 def quarantine_audit(entry_id: str, request: Request, workspace: str = "local") -> Any:
     import json
-
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     require(request, "events:read", workspace)
     qs = QuarantineStore(store(request))

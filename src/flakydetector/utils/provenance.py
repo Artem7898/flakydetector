@@ -10,7 +10,7 @@ import sys
 from importlib.metadata import distributions
 from pathlib import Path
 
-from flakydetector.analyzer.ast_analyzer import EXCLUDE
+from flakydetector.analyzer.discovery import EXCLUDE
 
 PROVENANCE_VERSION = 3
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flakydetector"
-version = "0.2.3"
+version = "0.3.0"
 description = "Explainable static test-risk analysis and comparable pytest execution evidence"
 readme = "README.md"
 license = "MIT"
@@ -55,7 +55,7 @@ Repository = "https://github.com/Artem7898/flakydetector"
 packages = ["src/flakydetector"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/scripts", "/docs", "/README.md", "/README.RUS.md", "/CHANGELOG.md", "/LICENSE", "/SECURITY.md", "/CITATION.cff", "/.readthedocs.yaml", "/pyproject.toml", "/uv.lock", "/Dockerfile", "/compose.yaml", "/.env.example", "/.github", "/.dockerignore", "/.pre-commit-config.yaml", "/action.yml", "/dashboard_frontend/src", "/dashboard_frontend/package.json", "/dashboard_frontend/package-lock.json", "/dashboard_frontend/vite.config.js", "/dashboard_frontend/index.html"]
+include = ["/src", "/tests", "/scripts", "/docs", "/README.md", "/README.RUS.md", "/CONTRIBUTING.md", "/CODE_OF_CONDUCT.md", "/assets/dashboard.png", "/CHANGELOG.md", "/LICENSE", "/SECURITY.md", "/CITATION.cff", "/.readthedocs.yaml", "/pyproject.toml", "/uv.lock", "/Dockerfile", "/compose.yaml", "/.env.example", "/.github", "/.dockerignore", "/.pre-commit-config.yaml", "/.pre-commit-hooks.yaml", "/.gitlab-ci.yml", "/action.yml", "/dashboard_frontend/src", "/dashboard_frontend/package.json", "/dashboard_frontend/package-lock.json", "/dashboard_frontend/vite.config.js", "/dashboard_frontend/index.html"]
 exclude = ["**/__pycache__/**", "**/_build/**", "**/.env", "**/*.db", "**/*.cbm", "**/node_modules/**"]
 
 [tool.ruff]
@@ -64,7 +64,7 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "UP", "B", "SIM", "T10", "RUF006", "C4", "LOG", "FLY", "ASYNC"]
 ignore = ["E501"]
 
 [tool.pyright]
@@ -72,13 +72,14 @@ venvPath = "."
 venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = ["src"]
+include = ["src", "scripts/check_docs_links.py", "scripts/check_coverage.py"]
 reportMissingTypeStubs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]
 addopts = "-ra --strict-markers --tb=short"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = ["integration: cross-component contract test"]
 
 [tool.coverage.run]
@@ -88,4 +89,5 @@ branch = true
 patch = ["subprocess"]
 
 [tool.coverage.report]
-fail_under = 80
+precision = 2
+fail_under = 84.42

@@ -13,6 +13,8 @@ from flakydetector.analyzer.syntax import (
 )
 from flakydetector.models.domain import FixtureInfo
 
+SHARED_SCOPES = frozenset({"class", "module", "package", "session"})
+
 
 class FixtureParser:
     def parse_source(self, source: str, file_path: str) -> tuple[FixtureInfo, ...]:

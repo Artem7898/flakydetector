@@ -7,14 +7,14 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+from flakydetector.governance.lifecycle import LifecycleStore
 from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore, applies
 from flakydetector.intelligence.metrics import change_points, reliability_metrics
-from flakydetector.runtime.models import ExecutionEvent
 from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 from flakydetector.runtime.store import EvidenceStore
 
@@ -29,9 +29,17 @@ def main(argv: list[str] | None = None) -> int:
     ingest.add_argument("file", type=Path)
     report = sub.add_parser("report")
     report.add_argument("--output", type=Path)
+    report.add_argument("--run-id", help="Replay only this execution run")
     report.add_argument("--policy", type=Path)
+    report.add_argument(
+        "--analysis", type=Path, help="Trusted flakydetector --format json report for --policy"
+    )
     export = sub.add_parser("export")
     export.add_argument("--output", type=Path, required=True)
+    export.add_argument("--run-id", help="Export only this execution run")
+    rollup = sub.add_parser("rollup", help="UTC daily event and call counts, including retries")
+    rollup.add_argument("--limit", type=int, default=90, help="Days per page, 1 to 365")
+    rollup.add_argument("--cursor", type=date.fromisoformat, help="Return days before YYYY-MM-DD")
     prune = sub.add_parser("prune")
     prune.add_argument("--retention-days", type=int, default=30)
     quarantine = sub.add_parser("quarantine")
@@ -51,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     upload.add_argument("--allow-remote", action="store_true")
     upload.add_argument("--batch-size", type=int, default=500)
     args = parser.parse_args(argv)
+    if args.command == "report" and args.analysis and not args.policy:
+        parser.error("--analysis requires --policy")
     try:
         db = EvidenceStore(args.db.resolve())
         if args.command == "upload":
@@ -68,15 +78,14 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result))
             return 0
         if args.command == "ingest":
-            if args.file.stat().st_size > 20000000:
-                raise ValueError("Upload too large")
-            events = [
-                ExecutionEvent.model_validate_json(line)
-                for line in args.file.read_text().splitlines()
-                if line.strip()
-            ]
-            added, duplicates = db.ingest(events, workspace=args.workspace)
+            added, duplicates = db.import_jsonl(args.file, workspace=args.workspace, repo=args.repo)
             print(json.dumps({"added": added, "duplicates": duplicates}))
+            return 0
+        if args.command == "rollup":
+            summary = db.rollup(
+                workspace=args.workspace, repo=args.repo, cursor=args.cursor, limit=args.limit
+            )
+            print(summary.model_dump_json())
             return 0
         if args.command == "prune":
             if args.retention_days < 1:
@@ -86,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "deleted": db.prune(
                             workspace=args.workspace,
+                            repo=args.repo,
                             older_than=datetime.now(UTC) - timedelta(days=args.retention_days),
                         ),
                     },
@@ -142,7 +152,11 @@ def main(argv: list[str] | None = None) -> int:
                 next_page = 0
                 while True:
                     page, next_page = db.page(
-                        workspace=args.workspace, repo=args.repo, cursor=next_page, limit=1000
+                        workspace=args.workspace,
+                        repo=args.repo,
+                        cursor=next_page,
+                        limit=1000,
+                        run_id=args.run_id,
                     )
                     for event in page:
                         stream.write(
@@ -151,18 +165,25 @@ def main(argv: list[str] | None = None) -> int:
                     if next_page is None:
                         break
             return 0
-        events, cursor = db.page(workspace=args.workspace, repo=args.repo, limit=10000)
+        events, cursor = db.page(
+            workspace=args.workspace,
+            repo=args.repo,
+            limit=10000,
+            run_id=session if session is not None else args.run_id,
+        )
         if cursor is not None:
             raise ValueError("Offline replay count or byte limit exceeded; use paged export")
-        if session:
-            events = [e for e in events if e.run_id == session]
         observations = MonitorEngine().evaluate(events)
         entries = qs.list(args.workspace, args.repo)
         result: dict[str, Any] = {
             "schema_version": "1",
             "observations": [o.model_dump(mode="json") for o in observations],
             "attempts": [a.model_dump(mode="json") for a in attempts_from_events(events)],
-            "metrics": reliability_metrics(events, quarantine=entries),
+            "metrics": reliability_metrics(
+                events,
+                quarantine=entries,
+                lifecycle=LifecycleStore(db).list(args.workspace, args.repo),
+            ),
             "change_points": change_points(events),
         }
         exit_code = 0
@@ -171,9 +192,23 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.policy.stat().st_size > 100000:
                 raise ValueError("Policy too large")
+            analysis = None
+            if args.analysis is not None:
+                from flakydetector.models.domain import AnalysisResponse
+
+                if args.analysis.stat().st_size > 32_000_000:
+                    raise ValueError("Analysis report too large")
+                analysis = AnalysisResponse.model_validate_json(args.analysis.read_bytes())
+                if (
+                    analysis.workspace != args.workspace
+                    or analysis.schema_version != "3.0.0"
+                    or not {"schema_version", "findings"}.issubset(analysis.model_fields_set)
+                ):
+                    raise ValueError("Incompatible analysis report")
             gate = evaluate_gates(
                 ReliabilityPolicy.model_validate_json(args.policy.read_text()),
                 result["metrics"],
+                analysis,
             )
             result["quality_gate"] = gate
             exit_code = cast(int, gate["exit_code"])

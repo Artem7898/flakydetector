@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Protocol
 
 from flakydetector.analyzer.ast_analyzer import ASTAnalyzer
 from flakydetector.analyzer.fixture_graph import resolve_fixtures
+from flakydetector.analyzer.fixture_parser import SHARED_SCOPES
 from flakydetector.analyzer.log_analyzer import LogAnalyzer
 from flakydetector.classifier.feature_extractor import FeatureExtractor
 from flakydetector.models.domain import (
@@ -20,10 +22,12 @@ from flakydetector.models.domain import (
     FixtureInfo,
     FlakyCategory,
     FlakySeverity,
+    SourceAnalysis,
     SourceSnapshot,
     TestAnalysisResult,
     TestDefinition,
 )
+from flakydetector.rules import CallRule, apply_rules
 from flakydetector.utils.config import Settings
 
 
@@ -40,6 +44,47 @@ def _belongs_to_test(nodeid: object, *, file_path: str, test: TestDefinition) ->
     )
 
 
+type PatternKey = tuple[str, str, str | None]
+
+
+class _PatternIndex:
+    """Group nested test evidence by its outer function and fixtures by exact definition."""
+
+    def __init__(self, sources: Mapping[str, SourceAnalysis]) -> None:
+        self.by_test: dict[PatternKey, list[ASTPattern]] = defaultdict(list)
+        self.by_fixture: dict[PatternKey, list[tuple[int, ASTPattern]]] = defaultdict(list)
+        for path, source in sources.items():
+            for i, pattern in enumerate(source.patterns):
+                loc = pattern.location
+                if loc.function_name is None:
+                    continue
+                outer = loc.function_name.partition(".")[0]
+                self.by_test[path, outer, loc.class_name].append(pattern)
+                self.by_fixture[path, loc.function_name, loc.class_name].append((i, pattern))
+
+    def select(
+        self, source: SourceAnalysis, test: TestDefinition, fixtures: Sequence[FixtureInfo]
+    ) -> list[ASTPattern]:
+        selected = list(
+            source.patterns
+            if test.name == "<module>"
+            else self.by_test.get((source.file_path, test.name, test.class_name), ())
+        )
+        # Preserve the original sorted path and in-file pattern order even when fixture
+        # dependencies resolve in a different order. A pattern can belong to both lists.
+        additional = {
+            (f.file_path, i): p
+            for f in fixtures
+            for i, p in self.by_fixture.get((f.file_path, f.function_name, f.class_name), ())
+        }
+        if additional:
+            seen = {id(p) for p in selected}
+            selected.extend(
+                additional[key] for key in sorted(additional) if id(additional[key]) not in seen
+            )
+        return selected
+
+
 class Classifier(Protocol):
     def predict_single(self, features: Sequence[float]) -> tuple[bool, float]: ...
 
@@ -49,10 +94,14 @@ class AnalyzeService:
         self,
         settings: Settings | None = None,
         *,
+        custom_rules: Sequence[CallRule] = (),
         classifier: Classifier | None = None,
         model_version: str | None = None,
         degraded_reason: str | None = None,
     ) -> None:
+        self._rules = {rule.id: rule for rule in sorted(custom_rules, key=lambda rule: rule.id)}
+        if len(self._rules) != len(custom_rules):
+            raise ValueError("Duplicate custom rule ID")
         self.settings = settings or Settings()
         self.analyzer = ASTAnalyzer(self.settings.max_file_bytes, self.settings.max_ast_nodes)
         self.classifier = classifier
@@ -69,6 +118,9 @@ class AnalyzeService:
     ) -> AnalysisResponse:
         from flakydetector.security.privacy import safe_path
 
+        if self._rules and use_ml:
+            raise ValueError("Custom rules are outside the ML feature schema")
+        versions = {key: rule.version for key, rule in self._rules.items()}
         for path in sources:
             safe_path(
                 path,
@@ -78,13 +130,20 @@ class AnalyzeService:
         parsed = {
             name: self.analyzer.analyze_source(code, name) for name, code in sorted(sources.items())
         }
+        if self._rules:
+            rules = tuple(self._rules.values())
+            parsed = {
+                name: apply_rules(item, sources[name], rules) for name, item in parsed.items()
+            }
         targets = {
             name: item for name, item in parsed.items() if PurePosixPath(name).name != "conftest.py"
         }
         all_diagnostics = [*diagnostics, *(d for s in parsed.values() for d in s.diagnostics)]
+        pattern_index = _PatternIndex(parsed)
         logs = LogAnalyzer().analyze_log(log_content)
         results: list[TestAnalysisResult] = []
         assigned_logs: set[int] = set()
+        static_count = model_count = affected_count = 0
         for name, source in targets.items():
             definitions: list[FixtureInfo] = []
             for ancestor in reversed(PurePosixPath(name).parents):
@@ -93,35 +152,13 @@ class AnalyzeService:
                     definitions.extend(config.fixtures)
             definitions.extend(source.fixtures)
             tests = source.tests or (TestDefinition(name="<module>", line=1),)
-            assigned: set[str] = set()
+            assigned: set[int] = set()
             for test in tests:
                 selection = resolve_fixtures(test, definitions, name)
-                fixture_functions = {
-                    (f.file_path, f.function_name, f.class_name) for f in selection.fixtures
-                }
-                selected = [
-                    p
-                    for p in source.patterns
-                    if test.name == "<module>"
-                    or (
-                        p.location.function_name is not None
-                        and p.location.function_name.split(".")[0] == test.name
-                        and (p.location.class_name == test.class_name)
-                    )
-                ]
-                for definition_source in parsed.values():
-                    for pattern in definition_source.patterns:
-                        if (
-                            pattern.location.file_path,
-                            pattern.location.function_name,
-                            pattern.location.class_name,
-                        ) in fixture_functions and pattern not in selected:
-                            selected.append(pattern)
-                assigned.update(
-                    p.model_dump_json() for p in selected if p.location.file_path == name
-                )
+                selected = pattern_index.select(source, test, selection.fixtures)
+                assigned.update(id(p) for p in selected if p.location.file_path == name)
                 for f in selection.fixtures:
-                    if f.scope in {"module", "session", "class"} and f.returns_mutable_literal:
+                    if f.scope in SHARED_SCOPES and f.returns_mutable_literal:
                         selected.append(
                             ASTPattern(
                                 pattern_type="shared_fixture_state",
@@ -172,13 +209,18 @@ class AnalyzeService:
                     )
                     ml_risk, model_score = self.classifier.predict_single(features.features)
                     backend = "ml"
+                static_risk = any(p.confidence >= 0.5 for p in selected)
                 verdict = (
                     "inconclusive"
                     if ds
                     else "risk_detected"
-                    if any(p.confidence >= 0.5 for p in selected) or related_logs or ml_risk
+                    if static_risk or related_logs or ml_risk
                     else "no_known_risk"
                 )
+                if test.name != "<module>" and verdict == "risk_detected":
+                    affected_count += 1
+                    static_count += int(static_risk)
+                    model_count += int(ml_risk)
                 results.append(
                     TestAnalysisResult(
                         result_kind="module" if test.name == "<module>" else "test_candidate",
@@ -197,7 +239,7 @@ class AnalyzeService:
                         ),
                     ),
                 )
-            unassigned = tuple(p for p in source.patterns if p.model_dump_json() not in assigned)
+            unassigned = tuple(p for p in source.patterns if id(p) not in assigned)
             if unassigned and source.tests:
                 results.append(
                     TestAnalysisResult(
@@ -274,6 +316,7 @@ class AnalyzeService:
         }
         response = AnalysisResponse(
             status=status,
+            custom_rule_versions=versions,
             source_digests={
                 path: hashlib.sha256(code.encode()).hexdigest() for path, code in sources.items()
             },
@@ -283,6 +326,7 @@ class AnalyzeService:
                         "sources": dict(sorted(sources.items())),
                         "log": log_content,
                         "use_ml": use_ml,
+                        **({"custom_rules": versions} if versions else {}),
                     },
                     sort_keys=True,
                     separators=(",", ":"),
@@ -306,13 +350,9 @@ class AnalyzeService:
             context_files_selected=len(parsed) - len(targets),
             test_candidates=sum(len(source.tests) for source in targets.values()),
             unique_risk_locations=len(unique_risks),
-            tests_with_risk=sum(
-                (
-                    r.result_kind == "test_candidate"
-                    and (any((p.confidence >= 0.5 for p in r.patterns)) or bool(r.log_anomalies))
-                    for r in results
-                ),
-            ),
+            tests_with_risk=affected_count,
+            tests_with_static_risk=static_count,
+            tests_with_model_risk=model_count,
             evidence_links=evidence_links,
             diagnostic_groups=sum(r.result_kind != "test_candidate" for r in results),
             results=tuple(results),
@@ -322,4 +362,6 @@ class AnalyzeService:
         )
         from flakydetector.reporting.findings import build_findings
 
-        return response.model_copy(update={"findings": build_findings(response, sources)})
+        return response.model_copy(
+            update={"findings": build_findings(response, sources, self._rules)}
+        )

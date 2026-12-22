@@ -105,3 +105,23 @@ def character_column(lines: list[str], line: int | None, byte_offset: int | None
     if line is None or byte_offset is None or (not 1 <= line <= len(lines)):
         return None
     return len(lines[line - 1].encode("utf-8")[:byte_offset].decode("utf-8")) + 1
+
+
+def argument(call: ast.Call, index: int, keyword: str) -> ast.expr | None:
+    """Retrieve a direct argument, leaving **kwargs and *args unresolved."""
+    if index < len(call.args):
+        return call.args[index]
+    return next((kw.value for kw in call.keywords if kw.arg == keyword), None)
+
+
+def opening_path(call: ast.Call, aliases: dict[str, str]) -> ast.Call | None:
+    """A syntactically resolved Path(...).open() receiver."""
+    if (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "open"
+        and isinstance(call.func.value, ast.Call)
+        and resolve(call.func.value.func, aliases)
+        in {"pathlib.Path", "pathlib.PosixPath", "pathlib.WindowsPath"}
+    ):
+        return call.func.value
+    return None

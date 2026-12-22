@@ -321,11 +321,15 @@ def pytest_configure(config: pytest.Config) -> None:
         else os.environ.get("FLAKY_RUN_ID") or str(uuid4())
     )
     config.stash[SESSION_KEY] = session_id
+    ledger_path = Path(str(config.getoption("flaky_trail_db")))
     if not worker and config.getoption("numprocesses", default=0):
+        # Initialize WAL and both schemas before local xdist workers open one file.
+        TrailStorage(ledger_path)
+        EvidenceStore(ledger_path)
         # Workers record reports; do not duplicate forwarded reports in the master.
         return
     root = Path(config.rootpath)
-    storage = TrailStorage(str(config.getoption("flaky_trail_db")))
+    storage = TrailStorage(ledger_path)
     extra_env = str(config.getoption("flaky_trail_env"))
     env_hash = hashlib.sha256((environment_fingerprint() + "\x00" + extra_env).encode()).hexdigest()
     repo = str(config.getoption("flaky_trail_repo") or root.resolve())
@@ -339,7 +343,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.pluginmanager.register(
         Recorder(
             storage=storage,
-            events=EvidenceStore(Path(str(config.getoption("flaky_trail_db")))),
+            events=EvidenceStore(ledger_path),
             session_id=session_id,
             repo=repo,
             source_root=root,

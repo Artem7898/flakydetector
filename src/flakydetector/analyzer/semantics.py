@@ -7,11 +7,14 @@ from dataclasses import dataclass, field
 
 from pydantic import JsonValue
 
+from flakydetector.analyzer.fixture_parser import SHARED_SCOPES
 from flakydetector.analyzer.syntax import (
     Function,
+    argument,
     character_column,
     dotted,
     imports,
+    opening_path,
     resolve,
     scope_nodes,
 )
@@ -26,9 +29,11 @@ CLIENTS = {
     "requests.sessions.Session",
     "aiohttp.ClientSession",
 }
+CONTROLLED_TRANSPORTS = {"httpx.MockTransport", "httpx.ASGITransport", "httpx.WSGITransport"}
 HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options", "request"}
 CACHE_CLIENTS = {"redis.Redis", "redis.StrictRedis", "pymemcache.client.base.Client"}
 DB_CLIENTS = {"sqlalchemy.orm.Session", "sqlalchemy.orm.sessionmaker", "sqlite3.connect"}
+TASK_FACTORIES = {"asyncio.create_task", "asyncio.ensure_future", "asyncio.Task"}
 RANDOM_CALLS = {
     "random.random",
     "random.randint",
@@ -48,7 +53,7 @@ class State:
         default_factory=lambda: dict[str, tuple[ast.AST, str]]()
     )
     random_values: set[str] = field(default_factory=lambda: set[str]())
-    seeded: bool = False
+    seeded: set[str] = field(default_factory=lambda: set[str]())
 
     def copy(self) -> State:
         return State(
@@ -56,7 +61,7 @@ class State:
             self.controlled.copy(),
             self.pending.copy(),
             self.random_values.copy(),
-            self.seeded,
+            self.seeded.copy(),
         )
 
     def merge(self, other: State) -> State:
@@ -65,8 +70,70 @@ class State:
             self.controlled & other.controlled,
             {**self.pending, **other.pending},
             self.random_values | other.random_values,
-            self.seeded and other.seeded,
+            self.seeded & other.seeded,
         )
+
+
+def environment_key(expr: ast.expr, aliases: dict[str, str]) -> str | None:
+    if (
+        isinstance(expr, ast.Subscript)
+        and resolve(expr.value, aliases) == "os.environ"
+        and isinstance(expr.slice, ast.Constant)
+        and isinstance(expr.slice.value, str)
+    ):
+        return "env:" + expr.slice.value
+    return None
+
+
+def restored_settings(function: Function, aliases: dict[str, str]) -> dict[ast.AST, set[str]]:
+    """Match a literal snapshot and direct restore, never the whole environment."""
+    restored_by_node: dict[ast.AST, set[str]] = {}
+    saved: dict[str, str] = {}
+    for statement in function.body:
+        # A new binding anywhere in the block invalidates our proof of restoration.
+        for child in scope_nodes(statement):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                saved.pop(child.id, None)
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+            value = statement.value
+            if isinstance(target, ast.Name):
+                if isinstance(value, ast.Call) and resolve(value.func, aliases) == "os.getcwd":
+                    saved[target.id] = "cwd"
+                elif key := environment_key(value, aliases):
+                    saved[target.id] = key
+        if not isinstance(statement, ast.Try) or not saved:
+            continue
+        restored: set[str] = set()
+        for cleanup in statement.finalbody:
+            if isinstance(cleanup, ast.Expr) and isinstance(cleanup.value, ast.Call):
+                call = cleanup.value
+                if (
+                    resolve(call.func, aliases) == "os.chdir"
+                    and call.args
+                    and isinstance(call.args[0], ast.Name)
+                    and saved.get(call.args[0].id) == "cwd"
+                ):
+                    restored.add("cwd")
+                    restored_by_node[call] = {"cwd"}
+                    continue
+            if (
+                isinstance(cleanup, ast.Assign)
+                and isinstance(cleanup.value, ast.Name)
+                and len(cleanup.targets) == 1
+            ):
+                key = environment_key(cleanup.targets[0], aliases)
+                if key and saved.get(cleanup.value.id) == key:
+                    restored.add(key)
+                    restored_by_node[cleanup] = {key}
+                    continue
+            # Later cleanup may be unreachable or conditional.
+            break
+        if restored:
+            for protected in [*statement.body, *statement.handlers, *statement.orelse]:
+                for child in ast.walk(protected):
+                    restored_by_node.setdefault(child, set()).update(restored)
+    return restored_by_node
 
 
 def enrich_patterns(
@@ -77,7 +144,6 @@ def enrich_patterns(
     lines = source.splitlines()
 
     def analyze(function: Function, qualified: str, class_name: str | None) -> None:
-        nonlocal result
         aliases = {**module_aliases, **imports(function)}
         args = {
             a.arg
@@ -86,46 +152,8 @@ def enrich_patterns(
         for a in args:
             if a in aliases:
                 aliases[a] = ""
-        seeded = False
         nodes = tuple(scope_nodes(function))
-        # Cleanup recognition is deliberately literal and tied to try/finally.
-        restored_by_node: dict[int, set[str]] = {}
-        saved: dict[str, str] = {}
-        for st in function.body:
-            if (
-                isinstance(st, ast.Assign)
-                and len(st.targets) == 1
-                and isinstance(st.targets[0], ast.Name)
-            ):
-                saved[st.targets[0].id] = ast.dump(st.value)
-            if isinstance(st, ast.Try) and st.finalbody:
-                restored: set[str] = set()
-                for cleanup in st.finalbody:
-                    if isinstance(cleanup, ast.Expr) and isinstance(cleanup.value, ast.Call):
-                        call = cleanup.value
-                        if (
-                            resolve(call.func, aliases) == "os.chdir"
-                            and call.args
-                            and isinstance(call.args[0], ast.Name)
-                        ):
-                            previous = saved.get(call.args[0].id, "")
-                            if "getcwd" in previous:
-                                restored.add("cwd")
-                    if isinstance(cleanup, ast.Assign) and isinstance(cleanup.value, ast.Name):
-                        for target in cleanup.targets:
-                            # Match expression without Store/Load contexts.
-                            old = saved.get(cleanup.value.id, "")
-                            if old and old.replace("Load()", "Store()") == ast.dump(target).replace(
-                                "Load()", "Store()"
-                            ):
-                                restored.add(
-                                    dotted(target.value)
-                                    if isinstance(target, ast.Subscript)
-                                    else dotted(target),
-                                )
-                for protected in [*st.body, *st.handlers, *st.orelse, *st.finalbody]:
-                    for child in ast.walk(protected):
-                        restored_by_node.setdefault(id(child), set()).update(restored)
+        restored_by_node = restored_settings(function, aliases)
         shared_scope = False
         for dec in function.decorator_list:
             if isinstance(dec, ast.Call) and resolve(dec.func, aliases) in {
@@ -136,7 +164,7 @@ def enrich_patterns(
                     (
                         k.arg == "scope"
                         and isinstance(k.value, ast.Constant)
-                        and (k.value.value in {"session", "module", "class"})
+                        and (k.value.value in SHARED_SCOPES)
                         for k in dec.keywords
                     ),
                 )
@@ -183,6 +211,42 @@ def enrich_patterns(
             name = resolve(call.func, {**aliases, **state.types})
             return name
 
+        def binding(value: ast.expr, state: State) -> tuple[str, bool]:
+            """Resolve the RHS before replacing any of its targets."""
+            if isinstance(value, ast.Name):
+                return state.types.get(value.id, ""), value.id in state.controlled
+            if not isinstance(value, ast.Call):
+                return "", False
+            constructor = call_type(value, state)
+            if constructor not in CLIENTS:
+                return constructor, False
+            transport = next((kw.value for kw in value.keywords if kw.arg == "transport"), None)
+            if isinstance(transport, ast.Call):
+                return constructor, call_type(transport, state) in CONTROLLED_TRANSPORTS
+            if isinstance(transport, ast.Name):
+                return constructor, state.types.get(transport.id) in CONTROLLED_TRANSPORTS
+            return constructor, False
+
+        def bind(name: str, rhs: tuple[str, bool], state: State) -> None:
+            kind, controlled = rhs
+            state.types.pop(name, None)
+            state.controlled.discard(name)
+            state.random_values.discard(name)
+            if kind:
+                state.types[name] = kind
+            if controlled:
+                state.controlled.add(name)
+
+        def uncontrolled_draw(expr: ast.expr, state: State) -> bool:
+            for node in ast.walk(expr):
+                if isinstance(node, ast.Name) and node.id in state.random_values:
+                    return True
+                if isinstance(node, ast.Call):
+                    name = call_type(node, state)
+                    if name in RANDOM_CALLS and name.rpartition(".")[0] not in state.seeded:
+                        return True
+            return False
+
         def inspect(expr: ast.AST, state: State) -> None:
             if isinstance(expr, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
                 return
@@ -215,8 +279,12 @@ def enrich_patterns(
                         **metadata,
                     )
                 if name in {"random.seed", "numpy.random.seed"}:
-                    state.seeded = True
-                if name == "os.chdir" and "cwd" not in restored_by_node.get(id(expr), set()):
+                    seed = argument(expr, 0, "a" if owner == "random" else "seed")
+                    if isinstance(seed, ast.Constant) and seed.value is not None:
+                        state.seeded.add(owner)
+                    else:
+                        state.seeded.discard(owner)
+                if name == "os.chdir" and "cwd" not in restored_by_node.get(expr, set()):
                     add(
                         expr,
                         "cwd_mutation",
@@ -225,7 +293,11 @@ def enrich_patterns(
                         "Process working directory changed without a supported restore",
                         "Use monkeypatch.chdir or save cwd and restore it in finally",
                     )
-                if name in {"locale.setlocale", "time.tzset"}:
+                locale_value = argument(expr, 1, "locale") if name == "locale.setlocale" else None
+                if name == "time.tzset" or (
+                    locale_value is not None
+                    and not (isinstance(locale_value, ast.Constant) and locale_value.value is None)
+                ):
                     add(
                         expr,
                         "process_environment",
@@ -237,8 +309,10 @@ def enrich_patterns(
                 if (
                     owner in CACHE_CLIENTS
                     and method in {"set", "add", "incr", "hset"}
-                    and expr.args
-                    and isinstance(expr.args[0], ast.Constant)
+                    and isinstance(
+                        argument(expr, 0, "key" if owner.startswith("pymemcache.") else "name"),
+                        ast.Constant,
+                    )
                 ):
                     add(
                         expr,
@@ -253,6 +327,14 @@ def enrich_patterns(
                     and method in {"execute", "commit", "add", "flush"}
                     and shared_scope
                 ):
+                    query = argument(expr, 0, "sql")
+                    read_only = (
+                        owner == "sqlite3.connect"
+                        and method == "execute"
+                        and isinstance(query, ast.Constant)
+                        and isinstance(query.value, str)
+                        and query.value.lstrip().upper().split(maxsplit=1)[:1] == ["SELECT"]
+                    )
                     rollback = any(
                         (
                             isinstance(n, ast.Try)
@@ -270,27 +352,28 @@ def enrich_patterns(
                             for n in nodes
                         ),
                     )
-                    if not rollback:
+                    if not rollback and not read_only:
                         add(
                             expr,
                             "shared_database",
                             C.GLOBAL_STATE,
                             S.MEDIUM,
-                            "Shared-scope database fixture has writes without a visible rollback",
+                            "Shared-scope database operation may write without a visible rollback",
                             "Use an isolated transaction/DB and demonstrate reset across tests",
                         )
-                if (
-                    name in {"open", "builtins.open"}
-                    and expr.args
-                    and isinstance(expr.args[0], ast.Constant)
-                    and isinstance(expr.args[0].value, str)
-                ):
-                    mode = (
-                        expr.args[1].value
-                        if len(expr.args) > 1 and isinstance(expr.args[1], ast.Constant)
-                        else "r"
-                    )
-                    if isinstance(mode, str) and any(c in mode for c in "wax+"):
+                path_call = opening_path(expr, aliases)
+                if name in {"open", "builtins.open"} or path_call is not None:
+                    mode = argument(expr, 0 if path_call else 1, "mode")
+                    parts = path_call.args if path_call else [argument(expr, 0, "file")]
+                    if (
+                        parts
+                        and all(
+                            isinstance(p, ast.Constant) and isinstance(p.value, str) for p in parts
+                        )
+                        and isinstance(mode, ast.Constant)
+                        and isinstance(mode.value, str)
+                        and any(c in mode.value for c in "wax+")
+                    ):
                         add(
                             expr,
                             "fixed_file_path",
@@ -329,22 +412,13 @@ def enrich_patterns(
                         state = block(st.body, state.copy()).merge(block(st.orelse, state.copy()))
                     continue
                 if isinstance(st, (ast.For, ast.AsyncFor, ast.While)):
-                    loop_nodes = list(scope_nodes(st))
-                    if any(
-                        (
-                            isinstance(n, ast.Call)
-                            and resolve(n.func, aliases) in {"time.sleep", "asyncio.sleep"}
-                            for n in loop_nodes
-                        ),
+                    if (
+                        isinstance(st, ast.While)
+                        and isinstance(st.test, ast.Constant)
+                        and not st.test.value
                     ):
-                        add(
-                            st,
-                            "fixed_sleep_polling",
-                            C.TIMING_DEPENDENCY,
-                            S.MEDIUM,
-                            "Polling loop contains time-based waiting; completion budget is not established",
-                            "Wait for a condition with a monotonic deadline and retain timeout diagnostics",
-                        )
+                        state = block(st.orelse, state)
+                        continue
                     state = state.merge(block(st.body, state.copy()))
                     state = block(st.orelse, state)
                     continue
@@ -359,29 +433,9 @@ def enrich_patterns(
                     continue
                 if isinstance(st, (ast.With, ast.AsyncWith)):
                     for item in st.items:
-                        if isinstance(item.context_expr, ast.Call) and isinstance(
-                            item.optional_vars, ast.Name
-                        ):
-                            constructor = call_type(item.context_expr, state)
-                            state.types[item.optional_vars.id] = constructor
-                            if constructor in CLIENTS:
-                                transport = next(
-                                    (
-                                        k.value
-                                        for k in item.context_expr.keywords
-                                        if k.arg == "transport"
-                                    ),
-                                    None,
-                                )
-                                if isinstance(transport, ast.Call) and call_type(
-                                    transport, state
-                                ) in {
-                                    "httpx.MockTransport",
-                                    "httpx.ASGITransport",
-                                    "httpx.WSGITransport",
-                                }:
-                                    state.controlled.add(item.optional_vars.id)
                         inspect(item.context_expr, state)
+                        if isinstance(item.optional_vars, ast.Name):
+                            bind(item.optional_vars.id, binding(item.context_expr, state), state)
                     state = block(st.body, state)
                     continue
                 if isinstance(st, (ast.Assign, ast.AnnAssign)):
@@ -389,54 +443,22 @@ def enrich_patterns(
                     targets = st.targets if isinstance(st, ast.Assign) else [st.target]
                     if value is not None:
                         inspect(value, state)
+                        rhs = binding(value, state)
+                        random_value = uncontrolled_draw(value, state)
                         for t in targets:
                             if isinstance(t, ast.Name):
-                                state.types.pop(t.id, None)
-                                state.controlled.discard(t.id)
-                                if isinstance(value, ast.Call):
-                                    name = call_type(value, state)
-                                    state.types[t.id] = name
-                                    if name in {
-                                        "asyncio.create_task",
-                                        "asyncio.ensure_future",
-                                        "asyncio.Task",
-                                    }:
-                                        state.pending[t.id] = (value, "orphan_task")
-                                    if name in RANDOM_CALLS and (not state.seeded):
-                                        state.random_values.add(t.id)
-                                    if name in CLIENTS:
-                                        transport = next(
-                                            (
-                                                k.value
-                                                for k in value.keywords
-                                                if k.arg == "transport"
-                                            ),
-                                            None,
-                                        )
-                                        controlled = (
-                                            isinstance(transport, ast.Call)
-                                            and call_type(transport, state)
-                                            in {
-                                                "httpx.MockTransport",
-                                                "httpx.ASGITransport",
-                                                "httpx.WSGITransport",
-                                            }
-                                            or (
-                                                isinstance(transport, ast.Name)
-                                                and state.types.get(transport.id)
-                                                in {
-                                                    "httpx.MockTransport",
-                                                    "httpx.ASGITransport",
-                                                    "httpx.WSGITransport",
-                                                }
-                                            )
-                                        )
-                                        if controlled:
-                                            state.controlled.add(t.id)
+                                bind(t.id, rhs, state)
+                                if random_value:
+                                    state.random_values.add(t.id)
+                                if isinstance(value, ast.Call) and rhs[0] in TASK_FACTORIES:
+                                    state.pending[t.id] = (value, "orphan_task")
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"
-                                and ("os.environ" not in restored_by_node.get(id(st), set()))
+                                and (
+                                    environment_key(t, aliases)
+                                    not in restored_by_node.get(st, set())
+                                )
                             ):
                                 add(
                                     st,
@@ -447,14 +469,20 @@ def enrich_patterns(
                                     "Use monkeypatch.setenv/delenv or a scoped restore",
                                 )
                     continue
-                if (isinstance(st, ast.Assert) and (not state.seeded)) and (
-                    any(
-                        isinstance(n, ast.Name)
-                        and n.id in state.random_values
-                        or (isinstance(n, ast.Call) and call_type(n, state) in RANDOM_CALLS)
-                        for n in ast.walk(st.test)
-                    )
+                if (
+                    isinstance(st, ast.Expr)
+                    and isinstance(st.value, ast.Call)
+                    and call_type(st.value, state) in TASK_FACTORIES
                 ):
+                    add(
+                        st.value,
+                        "orphan_task",
+                        C.CONCURRENT_ACCESS,
+                        S.MEDIUM,
+                        "The scheduled task handle is discarded",
+                        "Keep a handle and await the task, or schedule it inside a TaskGroup",
+                    )
+                if isinstance(st, ast.Assert) and uncontrolled_draw(st.test, state):
                     add(
                         st,
                         "random_assertion",
@@ -468,7 +496,7 @@ def enrich_patterns(
                     break
             return state
 
-        state = block(function.body, State(seeded=seeded))
+        state = block(function.body, State())
         for _, (node, kind) in sorted(state.pending.items()):
             add(
                 node,
@@ -478,26 +506,6 @@ def enrich_patterns(
                 "No guaranteed completion/cleanup of this background handle was resolved",
                 "Await/join completion on every exit path; cancel then await tasks during cleanup",
             )
-        # A zero-duration sleep yields to the loop; do not call it a timing wait.
-        zero_lines = {
-            (n.lineno, character_column(lines, n.lineno, n.col_offset))
-            for n in nodes
-            if isinstance(n, ast.Call)
-            and resolve(n.func, aliases) == "asyncio.sleep"
-            and n.args
-            and isinstance(n.args[0], ast.Constant)
-            and (n.args[0].value == 0)
-        }
-        result = [
-            p
-            for p in result
-            if not (
-                p.location.function_name == qualified
-                and p.location.class_name == class_name
-                and (p.pattern_type == "async_sleep")
-                and ((p.location.line_start, p.location.column_start) in zero_lines)
-            )
-        ]
 
     def walk(body: list[ast.stmt], parents: str = "", cls: str | None = None) -> None:
         for st in body:

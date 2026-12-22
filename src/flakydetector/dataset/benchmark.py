@@ -11,7 +11,7 @@ from typing import Protocol, cast
 
 from flakydetector.application import AnalyzeService
 from flakydetector.classifier.feature_extractor import FeatureExtractor
-from flakydetector.dataset.records import DatasetRecord
+from flakydetector.dataset.records import DEFAULT_MIN_RUNS, DatasetRecord
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -51,20 +51,28 @@ class NormalizeNames(ast.NodeTransformer):
         return node
 
 
-def prepare_samples(records: Sequence[DatasetRecord]) -> list[Sample]:
+def prepare_samples(
+    records: Sequence[DatasetRecord], *, min_runs: int = DEFAULT_MIN_RUNS
+) -> list[Sample]:
+    if min_runs < 2:
+        raise ValueError("At least two comparable attempts are required")
     result: list[Sample] = []
     seen: set[tuple[str, str, str, str]] = set()
     for record in records:
         if (
             record.provenance_version != 3
             or not record.reviewed
-            or (not record.review_notes)
+            or (not record.review_notes.strip())
             or (record.label is None)
             or (record.source_code is None)
         ):
             raise ValueError(
                 "Every training record requires v3 provenance, a reviewed label and matching source snapshot",
             )
+        if record.runs_total < max(min_runs, record.min_runs):
+            raise ValueError("Too few comparable attempts for the export or benchmark policy")
+        if record.snapshot_sha256 != record.snapshot_fingerprint():
+            raise ValueError("Missing or mismatched benchmark snapshot. Re-export from the ledger.")
         identity = (record.repo, record.nodeid, record.source_hash, record.environment_hash)
         if identity in seen:
             raise ValueError("Duplicate execution identity in dataset")

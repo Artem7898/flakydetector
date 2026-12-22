@@ -23,11 +23,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - run: python scripts/build_release.py --output artifacts/flakydetector-source.zip
       - run: python scripts/check_release.py artifacts/flakydetector-source.zip
+      - name: Review dependency changes from both lockfiles
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/review_dependencies.py --base "$BASE_SHA" > artifacts/dependency-changes.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: candidate-source
@@ -52,20 +58,47 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Extract candidate verifier
+        run: python -m zipfile -e artifacts/flakydetector-source.zip candidate
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: candidate/flakydetector-*/dashboard_frontend/package-lock.json
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: '0.12.18'
           python-version: ${{ matrix.python }}
-      - name: Extract candidate verifier
-        run: python -m zipfile -e artifacts/flakydetector-source.zip candidate
+          enable-cache: true
+          cache-dependency-glob: candidate/flakydetector-*/uv.lock
+          cache-suffix: verify-${{ matrix.python }}
       - name: Verify final ZIP, installed wheel and real container
         run: >-
           python candidate/flakydetector-*/scripts/verify_release.py
           artifacts/flakydetector-source.zip --output verification
           --python ${{ matrix.python }}
+      - name: Generate API and dashboard CycloneDX inventories
+        run: |
+          cd candidate/flakydetector-*/
+          uv export --locked --extra api --no-dev --format cyclonedx1.5 > "$GITHUB_WORKSPACE/verification/api.cdx.json"
+          cd dashboard_frontend
+          npm sbom --package-lock-only --sbom-format cyclonedx > "$GITHUB_WORKSPACE/verification/dashboard.cdx.json"
+      - name: Exercise built UI against an isolated local API
+        if: matrix.python == '3.12'
+        run: |
+          set -euo pipefail
+          cd candidate/flakydetector-*/
+          uv sync --locked --extra api --python 3.12
+          uv pip install --python .venv/bin/python playwright==1.62.0
+          .venv/bin/python -m playwright install --with-deps --only-shell chromium
+          (cd dashboard_frontend && npm ci --ignore-scripts && npm run build)
+          cp -R dashboard_frontend/dist src/flakydetector/dashboard/static
+          .venv/bin/flakydetector-serve --host 127.0.0.1 --port 18138 --evidence-db "$RUNNER_TEMP/demo.db" &
+          api_pid=$!
+          trap 'kill "$api_pid" || true' EXIT
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:18138/ready
+          kill -0 "$api_pid"
+          .venv/bin/python scripts/browser_smoke.py --url http://127.0.0.1:18138 --runtime-demo --output "$GITHUB_WORKSPACE/verification/browser"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -82,7 +115,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.12', '3.13']
-        pytest: ['9.0.3', '9.1.0']
+        pytest: ['9.0.3', '9.1.0', '9.2.0']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -93,20 +126,17 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: '0.12.18'
-          enable-cache: false
-      - name: Dedicated real-plugin environment
-        env:
-          PYTEST_VERSION: ${{ matrix.pytest }}
-        run: |
-          uv venv .runtime-venv
-          uv pip install --python .runtime-venv/bin/python -e '.[api]' \
-            "pytest==$PYTEST_VERSION" pytest-xdist==3.8.0 pytest-rerunfailures==16.7 pytest-asyncio==1.3.0
-          .runtime-venv/bin/python -m pip freeze > runtime-environment.txt || uv pip freeze --python .runtime-venv/bin/python > runtime-environment.txt
-      - name: No missing-plugin skips allowed
-        env:
-          REQUIRE_RUNTIME_PLUGINS: '1'
-        run: |
-          .runtime-venv/bin/python -m pytest tests/integration/test_execution_evidence.py tests/integration/test_audit_provenance.py tests/integration/test_product_runtime.py -q
+          enable-cache: true
+          cache-suffix: runtime-${{ matrix.python }}-${{ matrix.pytest }}
+          cache-dependency-glob: |
+            uv.lock
+            scripts/runtime_requirements.txt
+            pyproject.toml
+            scripts/runtime/pytest-*.txt
+      - name: Require real plugins and record installed versions
+        run: >-
+          python scripts/runtime_matrix.py --python "${{ matrix.python }}"
+          --pytest "${{ matrix.pytest }}" --freeze runtime-environment.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

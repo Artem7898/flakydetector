@@ -1,7 +1,7 @@
 # SARIF, trusted baselines and consumer GitHub Action
 
 The CLI supports `--format sarif`; text and JSON remain. SARIF is always source-free and represents
-the full scan, even when policy blocks only new/worsened findings. The report uses versioned
+the selected scope, even when policy blocks only new/worsened findings. The report uses versioned
 rules, safe repository-relative URIs, Unicode columns and stable FlakyDetector fingerprints.
 It does not invent `security-severity` for reliability smells or forge GitHub's
 `primaryLocationLineHash`. GitHub's upload action may add that line hash from the target checkout.
@@ -24,8 +24,8 @@ are invoked by the analyzer step.
 
 ## Consumer workflow example
 
-Replace the all-caps placeholder with the full reviewed **published** FlakyDetector commit SHA.
-Resolve the SHA from the [GitHub release](https://github.com/Artem7898/flakydetector/releases/tag/v0.2.3).
+Replace the placeholder with a full reviewed FlakyDetector commit SHA. See the
+[0.3.0 migration guide](MIGRATION_0.3.0.md) before switching identities or baselines.
 
 ```yaml
 name: Static test reliability

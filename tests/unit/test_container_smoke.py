@@ -169,3 +169,18 @@ def test_real_loopback_reset_then_ready(smoke, monkeypatch):
             server.shutdown()
             thread.join(timeout=5)
     assert Handler.attempts == 2
+
+
+def test_build_ca_is_optional_buildkit_mount(smoke, monkeypatch, tmp_path):
+    monkeypatch.delenv("FLAKY_BUILD_CA_FILE", raising=False)
+    normal = smoke.build_command("candidate")
+    assert normal == ["docker", "build", "--tag", "candidate", "."]
+    path = tmp_path / "custom bundle.pem"
+    monkeypatch.setenv("FLAKY_BUILD_CA_FILE", str(path))
+    with pytest.raises(ValueError, match="PEM"):
+        smoke.build_command("candidate")
+    path.write_text("test PEM content")
+    assert smoke.build_command("candidate") == [*normal[:-1], "--secret", f"id=ca,src={path}", "."]
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert dockerfile.count("--mount=type=secret,id=ca") == 3
+    assert "Acquire::https::CaInfo=" in dockerfile

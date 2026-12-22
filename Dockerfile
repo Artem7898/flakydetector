@@ -1,7 +1,9 @@
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS frontend
 WORKDIR /ui
 COPY dashboard_frontend/package*.json ./
-RUN npm ci --ignore-scripts
+RUN --mount=type=secret,id=ca \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
+    npm ci --ignore-scripts
 COPY dashboard_frontend/ ./
 RUN REQUIRE_RENDER_TESTS=1 npm test && npm run build
 
@@ -12,12 +14,16 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src/ ./src/
 COPY --from=frontend /ui/dist/ ./src/flakydetector/dashboard/static/
-RUN uv sync --frozen --no-dev --extra api --no-editable
+RUN --mount=type=secret,id=ca \
+    if [ -f /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; \
+    uv sync --frozen --no-dev --extra api --no-editable
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
-RUN sed -i '/^URIs: /s|http://|https://|' /etc/apt/sources.list.d/debian.sources \
-    && apt-get -o APT::Update::Error-Mode=any update \
-    && apt-get upgrade --yes --no-install-recommends \
+RUN --mount=type=secret,id=ca,mode=0444 \
+    set --; if [ -f /run/secrets/ca ]; then set -- -o Acquire::https::CaInfo=/run/secrets/ca; fi; \
+    sed -i '/^URIs: /s|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+    && apt-get "$@" -o APT::Update::Error-Mode=any update \
+    && apt-get "$@" upgrade --yes --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/local/bin/python -m pip uninstall --yes pip
 WORKDIR /app

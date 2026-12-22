@@ -73,3 +73,13 @@ test('search has its own complete runtime contract', () => {
   value.results[0].distance = '0.4'; assert.throws(() => validateSearch(value));
   assert.throws(() => validateSearch({results: [{}]}));
 });
+
+test('static/model breakdown is optional and cannot exceed the number of candidates', () => {
+  const payload = example();
+  for (const key of ['tests_with_static_risk', 'tests_with_model_risk']) {
+    assert.equal(validateAnalysis({...payload, [key]:0})[key], 0);
+    for (const invalid of [null, -1, 1.2, payload.test_candidates + 1]) {
+      assert.throws(() => validateAnalysis({...payload, [key]:invalid}));
+    }
+  }
+});

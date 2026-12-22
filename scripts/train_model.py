@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from flakydetector.classifier.catboost_model import FlakyClassifier
-from flakydetector.classifier.schema import FEATURE_SCHEMA_VERSION, SCHEMA_HASH
+from flakydetector.classifier.schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION, SCHEMA_HASH
 from flakydetector.dataset.benchmark import (
+    Sample,
     metrics,
     prepare_samples,
     recall_by_cause,
@@ -18,7 +20,17 @@ from flakydetector.dataset.benchmark import (
     stable_suite_false_positives,
     tabular_scores,
 )
-from flakydetector.dataset.records import DatasetRecord
+from flakydetector.dataset.records import DEFAULT_MIN_RUNS, DatasetRecord
+
+
+def constant_train_features(train: Sequence[Sample]) -> list[str]:
+    """Report invariant columns in schema order without changing model inputs."""
+    reference = train[0].features  # split_by_repo requires both labels in every split.
+    return [
+        name
+        for i, name in enumerate(FEATURE_NAMES)
+        if all(sample.features[i] == reference[i] for sample in train)
+    ]
 
 
 def main() -> None:
@@ -28,13 +40,16 @@ def main() -> None:
     parser.add_argument("--test-repo", action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--min-runs", type=int, default=DEFAULT_MIN_RUNS)
     parser.add_argument("--min-precision", type=float, default=0.9)
     parser.add_argument("--min-recall", type=float, default=0.5)
     args = parser.parse_args()
     raw = args.dataset.read_bytes()
     records = [DatasetRecord.model_validate_json(line) for line in raw.splitlines() if line.strip()]
     train, validation, test = split_by_repo(
-        prepare_samples(records), set(args.validation_repo), set(args.test_repo)
+        prepare_samples(records, min_runs=args.min_runs),
+        set(args.validation_repo),
+        set(args.test_repo),
     )
     classifier = FlakyClassifier()
     classifier.train(
@@ -51,6 +66,9 @@ def main() -> None:
         "schema_hash": SCHEMA_HASH,
         "dataset_sha256": hashlib.sha256(raw).hexdigest(),
         "seed": 42,
+        "constant_train_features": constant_train_features(train),
+        "min_runs": args.min_runs,
+        "export_min_runs": sorted({record.min_runs for record in records}),
         "split_identities": {
             n: [s.identity for s in split]
             for n, split in [("train", train), ("validation", validation), ("test", test)]

@@ -5,3 +5,11 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: flakydetector
+        name: FlakyDetector static risk (advisory)
+        language: system
+        entry: uv run --frozen flakydetector . --changed-only --fail-on none
+        pass_filenames: false
+        types: [python]

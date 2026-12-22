@@ -55,3 +55,16 @@ export function eventFileError(file) {
   if (file.size > EVENT_FILE_LIMIT) return 'The event file exceeds the 5 MB upload limit.';
   return null;
 }
+
+/** Never fetch an unrelated repository after importing event rows. */
+export function parseEventBatch(text, currentRepo = '') {
+  const lines = text.split('\n').filter(line => line.trim());
+  if (!lines.length || lines.length > 2000) throw new Error('Expected 1–2,000 recorder events.');
+  const events = lines.map(line => JSON.parse(line));
+  if (events.some(event => typeof event?.repo !== 'string' || !event.repo.trim())) {
+    throw new Error('Missing repository identity.');
+  }
+  const repos = [...new Set(events.map(event => event.repo))].sort();
+  const repo = repos.length === 1 ? repos[0] : repos.includes(currentRepo) ? currentRepo : '';
+  return {events, repos, repo};
+}

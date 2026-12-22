@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from flakydetector.utils.database import connect_private_database
+from flakydetector.utils.database import connect_private_database, enable_wal
 
 
 class TrailStorage:
@@ -30,7 +30,7 @@ class TrailStorage:
 
     def _init_db(self) -> None:
         with self.connection() as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
+            enable_wal(conn)
             conn.execute("BEGIN IMMEDIATE")
             version = int(conn.execute("PRAGMA user_version").fetchone()[0])
             if version > 3:

@@ -328,7 +328,12 @@ def test_reviewed_train_features_equal_serving_and_clone_normalization():
             "source_code": 'import requests\ndef test_b():\n    requests.get("url2")\n',
         }
     )
-    samples_ = prepare_samples([first, second])
+    samples_ = prepare_samples(
+        [
+            row.model_copy(update={"snapshot_sha256": row.snapshot_fingerprint()})
+            for row in (first, second)
+        ]
+    )
     response = AnalyzeService().analyze({"test_a.py": first.source_code})
     test = response.results[0]
     served = FeatureExtractor().extract_from_patterns(

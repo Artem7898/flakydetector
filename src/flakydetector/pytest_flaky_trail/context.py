@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import sys
-import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -84,16 +83,20 @@ def hash_value(value: object) -> str:
 def execution_snapshot(config: pytest.Config, order: list[str]) -> dict[str, JsonValue]:
     unavailable: list[JsonValue] = []
     ini: dict[str, JsonValue] = {}
-    # getini() returns effective values but does not enumerate configured keys.
-    # On pytest 9.1, enumerate them through the compatibility API without
-    # changing how the user's warning policy applies to test collection.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"config\.inicfg is deprecated",
-            category=pytest.PytestDeprecationWarning,
-        )
-        configured_ini = set(config.inicfg)
+    # pytest 9 exposes effective values through getini(), but no public iterator
+    # over configured keys. Only enumerate keys here, never raw ConfigValue objects.
+    # 9.1 moved storage and deprecated the old proxy. Fail closed on layout changes.
+    state = cast(dict[str, object], vars(config))
+    raw = state.get("_inicfg", state.get("inicfg"))
+    configured_ini: set[str] = set()
+    if isinstance(raw, Mapping):
+        for key in cast(Mapping[object, object], raw):
+            if isinstance(key, str):
+                configured_ini.add(key)
+            else:
+                unavailable.append("ini:unknown_key")
+    else:
+        unavailable.append("ini:configured_keys")
     for name in sorted(KNOWN_INI | configured_ini):
         try:
             value: object = config.getini(name)

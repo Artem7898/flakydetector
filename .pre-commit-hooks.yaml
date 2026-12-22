@@ -1,0 +1,7 @@
+- id: flakydetector
+  name: FlakyDetector static risk
+  entry: flakydetector . --changed-only
+  language: python
+  language_version: python3.12
+  pass_filenames: false
+  types: [python]
