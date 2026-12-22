@@ -47,12 +47,13 @@ def test_replay_and_ingest_contracts_are_explicit(api, monkeypatch):
     rows[0]["duration"] += 1
     conflict = client.post("/api/v1/events", json={"events": rows})
     validate_response(spec, "events", "post", conflict, 409)
-    monkeypatch.setattr(store, "MAX_EVENT_BYTES", 50)
-    too_big = client.post("/api/v1/events", json={"events": rows})
-    validate_response(spec, "events", "post", too_big, 413)
-    monkeypatch.setattr(store, "MAX_EVENT_PAGE_BYTES", 50)
-    replay = client.get("/api/v1/monitors", params={"repo": "a/b"})
-    validate_response(spec, "monitors", "get", replay, 413)
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "MAX_EVENT_BYTES", 50)
+        too_big = client.post("/api/v1/events", json={"events": rows})
+        validate_response(spec, "events", "post", too_big, 413)
+        patch.setattr(store, "MAX_EVENT_PAGE_BYTES", 50)
+        replay = client.get("/api/v1/monitors", params={"repo": "a/b"})
+        validate_response(spec, "monitors", "get", replay, 413)
     disabled = client.get("/api/v1/features/importance")
     validate_response(spec, "features/importance", "get", disabled, 503)
     assert "200" not in spec["paths"]["/api/v1/features/importance"]["get"]["responses"]

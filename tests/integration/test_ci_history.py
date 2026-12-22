@@ -3,6 +3,8 @@
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -341,3 +343,36 @@ def test_attempt_two_alone_is_partial(tmp_path: Path):
     registry.expect(job)
     receive(registry, job, 1, archive(rows=events(attempt=2)))
     assert registry.coverage().partial == 1 and not registry.coverage().is_complete
+
+
+def test_storage_limits_leave_the_pytest_history_recorder_intact(tmp_path: Path):
+    """Exercise the same report hooks that run after a test but before fixture teardown."""
+    path = tmp_path / "recording.db"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--flaky-trail",
+            "--flaky-trail-db",
+            str(path),
+            "--flaky-trail-repo",
+            SCOPE["repo"],
+            "tests/integration/test_event_storage_limits.py",
+            "tests/integration/test_openapi_responses.py",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows, cursor = EvidenceStore(path).page(**SCOPE)
+    assert cursor is None
+    recorded = attempts_from_events(rows)
+    assert recorded and all(attempt.complete for attempt in recorded)
+    assert {row.nodeid.split("::")[0] for row in rows} == {
+        "tests/integration/test_event_storage_limits.py",
+        "tests/integration/test_openapi_responses.py",
+    }
