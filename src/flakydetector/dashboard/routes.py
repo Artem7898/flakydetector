@@ -20,6 +20,7 @@ from flakydetector.dashboard.models import (
 from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore
 from flakydetector.input import InputError, decode
 from flakydetector.models.domain import AnalysisResponse, ValueModel
+from flakydetector.runtime.aggregate import CostReport, ranking
 from flakydetector.runtime.models import ExecutionEvent, RollupPage
 from flakydetector.runtime.store import (
     MAX_EVENT_CURSOR,
@@ -299,6 +300,24 @@ def repository_rollup(
     """Count non-expected passed, failed, error and rerun calls, including retries."""
     require(request, "events:read", workspace)
     return store(request).rollup(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
+
+
+@router.get("/ranking", response_model=CostReport)
+def retry_costs(
+    request: Request,
+    repo: Annotated[str, Query(min_length=1, max_length=256)],
+    workspace: str = "local",
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    since: date | None = None,
+    before: date | None = None,
+) -> CostReport:
+    """Read a completed UTC projection. This endpoint never starts a worker."""
+    require(request, "events:read", workspace)
+    if since and before and since >= before:
+        raise HTTPException(422, "Invalid date interval")
+    return ranking(
+        store(request), workspace=workspace, repo=repo, limit=limit, since=since, before=before
+    )
 
 
 @router.get("/monitors", response_model=MonitorReport, responses=REPLAY_ERRORS)

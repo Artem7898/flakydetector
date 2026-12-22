@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -40,6 +42,16 @@ def main(argv: list[str] | None = None) -> int:
     rollup = sub.add_parser("rollup", help="UTC daily event and call counts, including retries")
     rollup.add_argument("--limit", type=int, default=90, help="Days per page, 1 to 365")
     rollup.add_argument("--cursor", type=date.fromisoformat, help="Return days before YYYY-MM-DD")
+    sub.add_parser(
+        "disable-aggregate", help="Unsubscribe and discard derived costs for this repository"
+    )
+    worker = sub.add_parser("aggregate", help="Refresh the optional retry-cost projection")
+    worker.add_argument("--batch", type=int, default=250)
+    worker.add_argument("--watch", type=int, metavar="SECONDS", help="Keep polling after catch-up")
+    costs = sub.add_parser("ranking", help="Retry time by test and invocation start date (UTC)")
+    costs.add_argument("--limit", type=int, default=25)
+    costs.add_argument("--since", type=date.fromisoformat)
+    costs.add_argument("--before", type=date.fromisoformat)
     prune = sub.add_parser("prune")
     prune.add_argument("--retention-days", type=int, default=30)
     quarantine = sub.add_parser("quarantine")
@@ -63,6 +75,39 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--analysis requires --policy")
     try:
         db = EvidenceStore(args.db.resolve())
+        if args.command == "disable-aggregate":
+            from flakydetector.runtime.aggregate import unsubscribe
+
+            unsubscribe(db, workspace=args.workspace, repo=args.repo)
+            return 0
+        if args.command == "aggregate":
+            from flakydetector.runtime.aggregate import refresh
+
+            if args.watch is not None and not 1 <= args.watch <= 86400:
+                raise ValueError("Invalid poll interval")
+            while True:
+                processed = 0
+                while count := refresh(
+                    db, workspace=args.workspace, repo=args.repo, batch=args.batch
+                ):
+                    processed += count
+                print(json.dumps({"processed": processed}), flush=True)
+                if args.watch is None:
+                    return 0
+                time.sleep(args.watch)
+        if args.command == "ranking":
+            from flakydetector.runtime.aggregate import ranking
+
+            costs_report = ranking(
+                db,
+                workspace=args.workspace,
+                repo=args.repo,
+                limit=args.limit,
+                since=args.since,
+                before=args.before,
+            )
+            print(costs_report.model_dump_json())
+            return 0 if costs_report.status == "current" else 2
         if args.command == "upload":
             from flakydetector.runtime.upload import upload_events
 
@@ -255,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             return 0
         return exit_code
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, sqlite3.Error) as exc:
         print(f"Evidence operation rejected ({type(exc).__name__})", file=sys.stderr)
         return 2
 
