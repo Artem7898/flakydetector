@@ -226,20 +226,42 @@ def test_quarantine_owner_is_authenticated_and_versions_are_concurrent(tmp_path)
 
 @pytest.mark.asyncio
 async def test_real_worker_timeout_kills_descendants_and_releases_slot(tmp_path):
-    pidfile = tmp_path / "pid"
-    worker = ProcessSupervisor(Settings(timeout_seconds=0.2))
+    worker = ProcessSupervisor(Settings(timeout_seconds=1.0))
     command = [
         sys.executable,
         "-c",
-        f'import os,time; child=os.fork(); open({str(pidfile)!r}+str(child==0),"w").write(str(os.getpid())); time.sleep(5)',
+        """
+import os, sys, time
+from pathlib import Path
+
+role = "parent" if os.fork() else "child"
+# Linux /proc/<pid>/stat fields 3 and 22 are state and process start time.
+started = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
+(Path(sys.argv[1]) / role).write_text(f"{os.getpid()} {started}")
+time.sleep(10)
+""",
+        str(tmp_path),
     ]
     with pytest.raises(WorkerTimeout):
         await worker.execute(command, b"")
     assert worker.active == 0 and worker.pids == set()
-    for f in tmp_path.glob("pid*"):
-        process_file = Path("/proc") / f.read_text() / "stat"
-        if process_file.exists():
-            assert process_file.read_text().split()[2] == "Z"
+    identities = [tuple((tmp_path / role).read_text().split()) for role in ("parent", "child")]
+    assert len({pid for pid, _ in identities}) == 2
+
+    # A killed descendant can still be leaving the run queue. Disappearance,
+    # a zombie, or reuse of that PID all mean the original process is gone.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 2
+    for pid, started in identities:
+        while True:
+            try:
+                stat = (Path("/proc") / pid / "stat").read_text().rsplit(")", 1)[1].split()
+            except (FileNotFoundError, ProcessLookupError):
+                break
+            if stat[0] == "Z" or stat[19] != started:
+                break
+            assert loop.time() < deadline, f"Worker PID {pid} is still live in state {stat[0]}"
+            await asyncio.sleep(0.01)
     assert await worker.execute([sys.executable, "-c", 'print("ok")'], b"") == b"ok\n"
 
 
