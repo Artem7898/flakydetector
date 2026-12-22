@@ -79,6 +79,7 @@ reportMissingTypeStubs = false
 testpaths = ["tests/unit", "tests/integration"]
 addopts = "-ra --strict-markers --tb=short"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = ["integration: cross-component contract test"]
 
 [tool.coverage.run]
