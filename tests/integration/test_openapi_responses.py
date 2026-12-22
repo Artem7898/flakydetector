@@ -56,3 +56,34 @@ def test_replay_and_ingest_contracts_are_explicit(api, monkeypatch):
     disabled = client.get("/api/v1/features/importance")
     validate_response(spec, "features/importance", "get", disabled, 503)
     assert "200" not in spec["paths"]["/api/v1/features/importance"]["get"]["responses"]
+
+
+def test_route_dependencies_do_not_load_the_app_factory():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            """
+import sys
+from types import SimpleNamespace
+from fastapi import HTTPException
+from flakydetector.dashboard.routes import store
+from flakydetector.utils.config import Settings
+
+state = SimpleNamespace(context=SimpleNamespace(settings=Settings()))
+try:
+    store(SimpleNamespace(app=SimpleNamespace(state=state)))
+except HTTPException as exc:
+    assert exc.status_code == 503
+else:
+    raise AssertionError("Missing DB should be reported")
+assert 'flakydetector.dashboard.main' not in sys.modules
+""",
+        ],
+        check=True,
+        timeout=10,
+    )

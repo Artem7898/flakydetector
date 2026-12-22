@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from pydantic import Field
 
+from flakydetector.dashboard.context import context, require
 from flakydetector.dashboard.models import (
     AnalysisError,
     AnalysisRequest,
@@ -16,7 +17,7 @@ from flakydetector.dashboard.models import (
     MonitorReport,
     RepositoryStats,
 )
-from flakydetector.governance.quarantine import QuarantineEntry
+from flakydetector.governance.quarantine import QuarantineEntry, QuarantineStore
 from flakydetector.input import InputError, decode
 from flakydetector.models.domain import AnalysisResponse, ValueModel
 from flakydetector.runtime.models import ExecutionEvent, RollupPage
@@ -60,8 +61,6 @@ ANALYSIS_ERRORS: dict[int | str, dict[str, Any]] = {
 
 
 def store(request: Request) -> EvidenceStore:
-    from flakydetector.dashboard.main import context
-
     path = context(request).settings.evidence_db
     if path is None:
         raise HTTPException(503, "Execution history is not configured; no history is inferred")
@@ -78,8 +77,6 @@ async def analyze_sources(
     log: str = "",
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     principal = require(request, "analyze", workspace)
     require(request, "findings:read", workspace)
     ctx = context(request)
@@ -123,8 +120,6 @@ async def analyze_file(
     include_source: bool = False,
     use_ml: bool = False,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     require(request, "analyze", workspace)
     ctx = context(request)
     try:
@@ -156,8 +151,6 @@ async def analyze_archive(
     include_source: bool = False,
     use_ml: bool = False,
 ) -> AnalysisResponse:
-    from flakydetector.dashboard.main import context, require
-
     require(request, "analyze", workspace)
     ctx = context(request)
     try:
@@ -191,8 +184,6 @@ class ExportRequest(ValueModel):
 
 @router.post("/export", responses={**POST_ERRORS, 410: {"model": ErrorResponse}})
 def export_report(payload: ExportRequest, request: Request, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import context, require
-
     principal = require(request, "export", workspace)
     if payload.analysis.workspace != workspace:
         raise HTTPException(403, "Workspace mismatch")
@@ -264,8 +255,6 @@ def read_event_page(
 def ingest_events(
     payload: EventUpload, request: Request, workspace: str = "local"
 ) -> dict[str, int]:
-    from flakydetector.dashboard.main import require
-
     require(request, "events:write", workspace)
     if any(e.collector != "pytest" or e.corroboration_id for e in payload.events):
         # Independent infrastructure confirmation is not accepted via a normal recorder key.
@@ -290,8 +279,6 @@ def events_page(
     limit: int = Query(1000, ge=1, le=10000),
     run_id: str | None = Query(None, min_length=1, max_length=128),
 ) -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
-
     principal = require(request, "events:read", workspace)
     events, next_cursor = read_event_page(
         store(request), workspace=workspace, repo=repo, cursor=cursor, limit=limit, run_id=run_id
@@ -310,8 +297,6 @@ def repository_rollup(
     limit: int = Query(90, ge=1, le=365),
 ) -> RollupPage:
     """Count non-expected passed, failed, error and rerun calls, including retries."""
-    from flakydetector.dashboard.main import require
-
     require(request, "events:read", workspace)
     return store(request).rollup(workspace=workspace, repo=repo, cursor=cursor, limit=limit)
 
@@ -323,7 +308,6 @@ def monitors(
     workspace: str = "local",
     run_id: str | None = Query(None, min_length=1, max_length=128),
 ) -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
     from flakydetector.runtime.monitors import MonitorEngine, attempts_from_events
 
     require(request, "events:read", workspace)
@@ -349,9 +333,7 @@ def repository_stats(
     workspace: str = "local",
     run_id: str | None = Query(None, min_length=1, max_length=128),
 ) -> dict[str, Any]:
-    from flakydetector.dashboard.main import require
     from flakydetector.governance.lifecycle import LifecycleStore
-    from flakydetector.governance.quarantine import QuarantineStore
     from flakydetector.intelligence.metrics import change_points, reliability_metrics
 
     require(request, "events:read", workspace)
@@ -383,8 +365,6 @@ class QuarantineRequest(ValueModel):
 
 @router.post("/quarantine", response_model=QuarantineEntry, responses=POST_ERRORS)
 def add_quarantine(payload: QuarantineRequest, request: Request, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     now = datetime.now(UTC)
@@ -401,8 +381,6 @@ def add_quarantine(payload: QuarantineRequest, request: Request, workspace: str 
 
 @router.get("/quarantine", response_model=dict[str, list[QuarantineEntry]])
 def quarantine_list(request: Request, repo: str, workspace: str = "local") -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     require(request, "events:read", workspace)
     return {"entries": QuarantineStore(store(request)).list(workspace, repo)}
@@ -412,7 +390,6 @@ def quarantine_list(request: Request, repo: str, workspace: str = "local") -> An
 def append_lifecycle(
     payload: dict[str, Any], request: Request, workspace: str = "local"
 ) -> dict[str, bool]:
-    from flakydetector.dashboard.main import require
     from flakydetector.governance.lifecycle import LifecycleEvent, LifecycleStore
 
     actor = require(request, "lifecycle:write", workspace)
@@ -426,8 +403,6 @@ def append_lifecycle(
 
 @router.get("/features/importance", status_code=503, response_model=ErrorResponse)
 def feature_importance(request: Request, workspace: str = "local") -> None:
-    from flakydetector.dashboard.main import require
-
     require(request, "findings:read", workspace)
     raise HTTPException(
         503,
@@ -439,8 +414,6 @@ def feature_importance(request: Request, workspace: str = "local") -> None:
 def search_similar(
     request: Request, query: str = Query(min_length=1, max_length=2000), workspace: str = "local"
 ) -> None:
-    from flakydetector.dashboard.main import require
-
     require(request, "findings:read", workspace)
     raise HTTPException(
         503,
@@ -460,8 +433,6 @@ class QuarantineUpdate(ValueModel):
 def renew_quarantine(
     entry_id: str, payload: QuarantineUpdate, request: Request, workspace: str = "local"
 ) -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     now = datetime.now(UTC)
@@ -487,8 +458,6 @@ def renew_quarantine(
 def revoke_quarantine(
     entry_id: str, payload: QuarantineUpdate, request: Request, workspace: str = "local"
 ) -> Any:
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     actor = require(request, "quarantine:write", workspace)
     try:
@@ -506,9 +475,6 @@ def revoke_quarantine(
 @router.get("/quarantine/{entry_id}/audit")
 def quarantine_audit(entry_id: str, request: Request, workspace: str = "local") -> Any:
     import json
-
-    from flakydetector.dashboard.main import require
-    from flakydetector.governance.quarantine import QuarantineStore
 
     require(request, "events:read", workspace)
     qs = QuarantineStore(store(request))

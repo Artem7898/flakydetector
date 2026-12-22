@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -21,6 +18,10 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from flakydetector import __version__
+from flakydetector.dashboard.context import ApplicationContext as ApplicationContext
+from flakydetector.dashboard.context import context as context
+from flakydetector.dashboard.context import require as require
+from flakydetector.dashboard.routes import router
 from flakydetector.security.auth import (
     SCOPES,
     Credential,
@@ -32,9 +33,6 @@ from flakydetector.security.auth import (
 from flakydetector.utils.config import Settings
 from flakydetector.workers.supervisor import (
     ProcessSupervisor,
-    WorkerBusy,
-    WorkerFailure,
-    WorkerTimeout,
 )
 
 
@@ -106,35 +104,6 @@ class BodyLimitMiddleware:
             await self.app(scope, replay, send)
         finally:
             self.active -= 1
-
-
-@dataclass(slots=True)
-class ApplicationContext:
-    settings: Settings
-    supervisor: ProcessSupervisor
-    credentials: tuple[Credential, ...]
-    source_signing_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
-
-    async def analyze(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            return await self.supervisor.run({"operation": "analyze", **payload})
-        except WorkerBusy as exc:
-            raise HTTPException(503, str(exc)) from None
-        except WorkerTimeout as exc:
-            raise HTTPException(504, str(exc)) from None
-        except WorkerFailure:
-            raise HTTPException(422, "Analysis worker could not complete this input") from None
-
-
-def context(request: Request) -> ApplicationContext:
-    return cast(ApplicationContext, request.app.state.context)
-
-
-def require(request: Request, scope: str, workspace: str = "local") -> Principal:
-    principal = cast(Principal | None, getattr(request.state, "principal", None))
-    if principal is None or not principal.permits(scope, workspace):
-        raise HTTPException(403, "Required capability or workspace grant is missing")
-    return principal
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -269,8 +238,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     api.exception_handler(ValueError)(safe_value_error)
-
-    from flakydetector.dashboard.routes import router
 
     api.include_router(router, prefix="/api/v1")
 
