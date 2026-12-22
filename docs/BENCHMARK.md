@@ -47,6 +47,8 @@ For older JSONL missing the digest, export from the original ledger and matching
 then review the new rows. Each row must satisfy both its exported `min_runs` and the
 training command's `--min-runs`. Each threshold defaults to 5 and must be at least 2.
 The report records the training threshold and the set of export thresholds.
+`constant_train_features` lists columns without variation on the training split.
+`ast_float_comparison` remains reserved at index 10 for schema compatibility.
 
 ## Shared features and comparisons
 

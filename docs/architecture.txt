@@ -1,13 +1,35 @@
-> **Historical 0.2.0/0.2.1 context:** the 0.2.2 candidate changes this scope. See [capability matrix](CAPABILITY_MATRIX.md), [migration](MIGRATION_0.2.2.md) and [current security boundary](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md). This page is retained as historical context, not current verification.
+# Architecture and trust boundaries
 
-# Architecture decisions
+The [repository overview](https://github.com/Artem7898/flakydetector#architecture)
+includes the flow diagram. The three evidence types have different producers
+and different limits on interpretation.
 
-Transports (CLI, JSON, multipart file, ZIP) prepare bounded inputs and call one `AnalyzeService`. The service owns fixture selection, evidence attribution, rule scoring, classifier invocation and response status. It depends on a small classifier protocol; HTTP handlers do not construct feature vectors or independently decide whether a test is risky.
+## Static analysis
 
-AST rules and feature extraction are deterministic, side-effect-free transformations. SQLite, GitHub, CatBoost, LLM and Chroma are adapters. Optional heavy libraries are imported only at their adapter boundary. No source-code import/execution is needed for analysis.
+CLI, JSON, multipart and ZIP inputs enter a bounded reader. The HTTP service and
+the Linux CLI with `--isolated` dispatch analysis to a supervised child process.
+A timeout stops the process group. Separate deployments isolate trust domains.
+The child process alone provides no filesystem or network sandbox.
 
-The storage plugin is a per-pytest-session recorder registered with the plugin manager. SQLite uses short transactions and explicitly closes each connection. A phase ledger supports review of a final outcome and retains interrupted attempts.
+`AnalyzeService` parses source without importing it, resolves supported fixtures,
+attributes evidence to static test candidates and creates versioned findings.
+The Python interface can register trusted [local rules](MIGRATION_0.3.0.md).
+Optional model inference uses its versioned feature schema separately. Raw Python
+results may contain source snapshots. HTTP and CLI exports pass through the
+projection layer. SARIF contains locations and metadata without code snippets.
 
-The API composition root owns bounded thread workers, settings and optional model readiness. A deadline limits the HTTP wait; it does not forcibly terminate a running Python thread. Capacity is not released early on a timeout. `Settings` limits prevent large source/ZIP inputs. Arbitrary supplied code is never run.
+## Recorded runs
 
-This is a pragmatic application-service design, not a claim that every dependency satisfies a formal hexagonal architecture. Adapter boundaries are tested with protocols and injected clients, while actual plugin/wheel paths use subprocess integration tests.
+The opt-in pytest plugin runs in the user's test process. It records phase and
+attempt metadata in SQLite. Bounded HTTP batches and streaming offline imports
+feed the event store. The store tracks one workspace per instance with repository
+and run filters, cursor pagination and daily aggregates. Monitors replay recorded
+events under a comparison policy. Missing provenance limits conclusions.
+
+## Review and decisions
+
+A policy can use either kind of evidence or request both explicitly.
+Quarantine records decisions separately from observations. Proposed explanations
+require review and cannot establish a label. The dashboard shows static findings
+and runtime history in separate views. See [evidence semantics](architecture_summary.txt)
+and [the API](api_reference.md).

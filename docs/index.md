@@ -8,6 +8,11 @@ that a test is flaky. Model scores are not calibrated failure probabilities.
 
 The application uses API and feature semantic schemas **3.0.0**, legacy trail schema **3** and new event schema **1**/provenance **4**. Read the migration notes before reusing an existing database or model.
 
+Start with the [upgrade and CLI guide](MIGRATION_0.3.0.md), the
+[rule catalog](RULES.md) or [runtime monitors](MONITORS.md). Search the site
+by rule ID, API endpoint or command. The [audit](AUDIT.md) describes the base
+revision before modernization.
+
 ## Use and understand the application
 
 ```{toctree}
@@ -16,6 +21,7 @@ The application uses API and feature semantic schemas **3.0.0**, legacy trail sc
 
 api_reference
 CAPABILITY_MATRIX
+MIGRATION_0.3.0
 MIGRATION_0.2.3
 MIGRATION_0.2.2
 MONITORS
