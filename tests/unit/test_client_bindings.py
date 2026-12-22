@@ -4,12 +4,18 @@ from textwrap import indent
 
 import pytest
 
+from flakydetector.application import AnalyzeService
 from flakydetector.cli import main
 
 
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
+        ("httpx.Client().get(url)", 1),
+        ("httpx.Client(transport=mock).get(url)", 0),
+        ("httpx.Client(transport=httpx.MockTransport(handler)).post(url)", 0),
+        ("make_client().get(url)", 0),
+        ("httpx.Client().close()", 0),
         ("with httpx.Client() as c: c.get(url)", 1),
         (
             "with httpx.Client(transport=mock) as c: pass\nwith httpx.Client() as c: c.get(url)",
@@ -44,3 +50,35 @@ def test_transport_follows_client_binding(tmp_path, capsys, body, expected):
     output = capsys.readouterr().out
     assert "Status: ok" in output
     assert ("FD-NET-002" in output) is bool(expected)
+
+
+@pytest.mark.parametrize(("constructor", "prefix"), [("Client", ""), ("AsyncClient", "await ")])
+@pytest.mark.parametrize(
+    ("transport", "detected"),
+    [
+        ("", True),
+        ("transport=mock", False),
+        ("transport=httpx.MockTransport(handler)", False),
+        ("transport=unknown", True),
+    ],
+)
+def test_inline_constructor_matches_bound_client(constructor, prefix, transport, detected):
+    make = f"ClientAlias({transport})"
+    call = ".get('https://example.invalid', timeout=1.25)"
+    results = []
+    for setup, receiver in [("", make), (f"client = {make}\n    ", "client")]:
+        source = (
+            "import httpx\n"
+            f"from httpx import {constructor} as ClientAlias\n"
+            "async def test_request():\n"
+            "    mock = httpx.MockTransport(handler)\n"
+            f"    {setup}{prefix}{receiver}{call}\n"
+        )
+        report = AnalyzeService().analyze({"test_request.py": source})
+        assert report.status == "ok"
+        assert [f.rule_id for f in report.findings] == (["FD-NET-002"] if detected else [])
+        results.append([p.metadata for p in report.results[0].patterns])
+    expected = [
+        {"network_call": f"httpx.{constructor}.get", "is_mocked": False, "timeout_seconds": 1.25}
+    ]
+    assert results[0] == results[1] == (expected if detected else [])

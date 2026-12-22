@@ -46,7 +46,12 @@ External network boundary (v1.1.0).
 
 ### FD-NET-002
 
-Client transport is not controlled by a supported boundary (v1.1.0).
+Client transport is not controlled by a supported boundary (v1.2.0).
+
+A direct constructor such as `httpx.Client().get(url)` and an assigned client
+use the same transport check. This includes `await httpx.AsyncClient().get(url)`.
+Only a recognized transport suppresses the warning for a supported client.
+Unknown factories and per-URL transport routing need separate review.
 
 ### FD-TIME-001
 

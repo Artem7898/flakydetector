@@ -255,12 +255,22 @@ def enrich_patterns(
                 raw = dotted(expr.func)
                 root_name = raw.split(".")[0]
                 owner, _, method = name.rpartition(".")
-                if (owner in CLIENTS and method in HTTP_METHODS) and (
-                    root_name not in state.controlled
+                client, operation = owner, method
+                controlled = root_name in state.controlled
+                # A constructor used directly as the receiver has no dotted name.
+                # Resolve its transport just as for a client assigned to a name.
+                if (
+                    isinstance(expr.func, ast.Attribute)
+                    and expr.func.attr in HTTP_METHODS
+                    and isinstance(expr.func.value, ast.Call)
                 ):
+                    client, controlled = binding(expr.func.value, state)
+                    operation = expr.func.attr
+                if client in CLIENTS and operation in HTTP_METHODS and not controlled:
+                    network_call = f"{client}.{operation}"
                     kw = next((k.value for k in expr.keywords if k.arg == "timeout"), None)
                     metadata: dict[str, JsonValue] = {
-                        "network_call": name,
+                        "network_call": network_call,
                         "is_mocked": False,
                     }
                     if (
@@ -274,7 +284,7 @@ def enrich_patterns(
                         "network_client_call",
                         C.NETWORK_DEPENDENCY,
                         S.HIGH,
-                        f"{name}: no supported deterministic transport was resolved",
+                        f"{network_call}: no supported deterministic transport was resolved",
                         "Use a controlled transport; verify the network boundary in an isolated experiment",
                         **metadata,
                     )

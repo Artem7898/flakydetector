@@ -21,7 +21,7 @@ class Rule:
 RULES: dict[str, Rule] = {
     "network_call": Rule("FD-NET-001", "External network boundary", version="1.1.0"),
     "network_client_call": Rule(
-        "FD-NET-002", "Client transport is not controlled by a supported boundary", version="1.1.0"
+        "FD-NET-002", "Client transport is not controlled by a supported boundary", version="1.2.0"
     ),
     "time_sleep": Rule("FD-TIME-001", "Fixed time delay", version="1.2.0"),
     "datetime_now": Rule("FD-TIME-002", "Wall-clock dependency", version="1.1.0"),
