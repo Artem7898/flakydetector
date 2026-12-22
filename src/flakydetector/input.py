@@ -9,8 +9,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from flakydetector.analyzer.ast_analyzer import EXCLUDE
-from flakydetector.analyzer.ast_analyzer import selected as selected
+from flakydetector.analyzer.discovery import EXCLUDE
+from flakydetector.analyzer.discovery import selected as selected
 from flakydetector.models.domain import AnalysisDiagnostic
 from flakydetector.security.privacy import safe_path
 from flakydetector.utils.config import Settings

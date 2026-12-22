@@ -1,5 +1,7 @@
 """Directory discovery contracts shared by the AST adapter and CLI input."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,3 +42,20 @@ def test_file_and_tree_limits_report_diagnostics(tmp_path):
         assert analyzer.analyze_file(path).diagnostics[0].code == "read_error"
     assert analyzer.analyze_source("x=23", "x.py").diagnostics[0].code == "ast_too_large"
     assert analyzer.analyze_source("x" * 31, "x.py").diagnostics[0].code == "file_too_large"
+
+
+def test_cold_recorder_import_does_not_load_ast_visitor():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys, flakydetector.pytest_flaky_trail.plugin; "
+            "print('flakydetector.analyzer.ast_analyzer' in sys.modules)",
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    assert result.stdout.strip() == "False"

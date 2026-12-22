@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from flakydetector.analyzer.discovery import EXCLUDE as EXCLUDE
+from flakydetector.analyzer.discovery import selected
 from flakydetector.analyzer.fixture_parser import FixtureParser
 from flakydetector.analyzer.syntax import (
     Function,
@@ -56,20 +58,6 @@ NETWORK = {
     "urlopen",
     "socket.connect",
 }
-EXCLUDE = {".git", ".venv", "venv", "__pycache__", "node_modules", "dist", "build"}
-
-
-def selected(path: PurePath, excluded: set[str] | None = None) -> bool:
-    excluded = EXCLUDE if excluded is None else excluded
-    return (
-        path.suffix == ".py"
-        and (
-            path.name == "conftest.py"
-            or path.name.startswith("test_")
-            or path.name.endswith("_test.py")
-        )
-        and (not any(part in excluded for part in path.parts))
-    )
 
 
 @dataclass(slots=True, kw_only=True)
