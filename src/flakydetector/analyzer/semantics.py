@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from flakydetector.analyzer.syntax import (
     Function,
+    argument,
     character_column,
     dotted,
     imports,
@@ -49,7 +50,7 @@ class State:
         default_factory=lambda: dict[str, tuple[ast.AST, str]]()
     )
     random_values: set[str] = field(default_factory=lambda: set[str]())
-    seeded: bool = False
+    seeded: set[str] = field(default_factory=lambda: set[str]())
 
     def copy(self) -> State:
         return State(
@@ -57,7 +58,7 @@ class State:
             self.controlled.copy(),
             self.pending.copy(),
             self.random_values.copy(),
-            self.seeded,
+            self.seeded.copy(),
         )
 
     def merge(self, other: State) -> State:
@@ -66,8 +67,70 @@ class State:
             self.controlled & other.controlled,
             {**self.pending, **other.pending},
             self.random_values | other.random_values,
-            self.seeded and other.seeded,
+            self.seeded & other.seeded,
         )
+
+
+def environment_key(expr: ast.expr, aliases: dict[str, str]) -> str | None:
+    if (
+        isinstance(expr, ast.Subscript)
+        and resolve(expr.value, aliases) == "os.environ"
+        and isinstance(expr.slice, ast.Constant)
+        and isinstance(expr.slice.value, str)
+    ):
+        return "env:" + expr.slice.value
+    return None
+
+
+def restored_settings(function: Function, aliases: dict[str, str]) -> dict[ast.AST, set[str]]:
+    """Match a literal snapshot and direct restore, never the whole environment."""
+    restored_by_node: dict[ast.AST, set[str]] = {}
+    saved: dict[str, str] = {}
+    for statement in function.body:
+        # A new binding anywhere in the block invalidates our proof of restoration.
+        for child in scope_nodes(statement):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                saved.pop(child.id, None)
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+            value = statement.value
+            if isinstance(target, ast.Name):
+                if isinstance(value, ast.Call) and resolve(value.func, aliases) == "os.getcwd":
+                    saved[target.id] = "cwd"
+                elif key := environment_key(value, aliases):
+                    saved[target.id] = key
+        if not isinstance(statement, ast.Try) or not saved:
+            continue
+        restored: set[str] = set()
+        for cleanup in statement.finalbody:
+            if isinstance(cleanup, ast.Expr) and isinstance(cleanup.value, ast.Call):
+                call = cleanup.value
+                if (
+                    resolve(call.func, aliases) == "os.chdir"
+                    and call.args
+                    and isinstance(call.args[0], ast.Name)
+                    and saved.get(call.args[0].id) == "cwd"
+                ):
+                    restored.add("cwd")
+                    restored_by_node[call] = {"cwd"}
+                    continue
+            if (
+                isinstance(cleanup, ast.Assign)
+                and isinstance(cleanup.value, ast.Name)
+                and len(cleanup.targets) == 1
+            ):
+                key = environment_key(cleanup.targets[0], aliases)
+                if key and saved.get(cleanup.value.id) == key:
+                    restored.add(key)
+                    restored_by_node[cleanup] = {key}
+                    continue
+            # Later cleanup may be unreachable or conditional.
+            break
+        if restored:
+            for protected in [*statement.body, *statement.handlers, *statement.orelse]:
+                for child in ast.walk(protected):
+                    restored_by_node.setdefault(child, set()).update(restored)
+    return restored_by_node
 
 
 def enrich_patterns(
@@ -87,46 +150,8 @@ def enrich_patterns(
         for a in args:
             if a in aliases:
                 aliases[a] = ""
-        seeded = False
         nodes = tuple(scope_nodes(function))
-        # Cleanup recognition is deliberately literal and tied to try/finally.
-        restored_by_node: dict[int, set[str]] = {}
-        saved: dict[str, str] = {}
-        for st in function.body:
-            if (
-                isinstance(st, ast.Assign)
-                and len(st.targets) == 1
-                and isinstance(st.targets[0], ast.Name)
-            ):
-                saved[st.targets[0].id] = ast.dump(st.value)
-            if isinstance(st, ast.Try) and st.finalbody:
-                restored: set[str] = set()
-                for cleanup in st.finalbody:
-                    if isinstance(cleanup, ast.Expr) and isinstance(cleanup.value, ast.Call):
-                        call = cleanup.value
-                        if (
-                            resolve(call.func, aliases) == "os.chdir"
-                            and call.args
-                            and isinstance(call.args[0], ast.Name)
-                        ):
-                            previous = saved.get(call.args[0].id, "")
-                            if "getcwd" in previous:
-                                restored.add("cwd")
-                    if isinstance(cleanup, ast.Assign) and isinstance(cleanup.value, ast.Name):
-                        for target in cleanup.targets:
-                            # Match expression without Store/Load contexts.
-                            old = saved.get(cleanup.value.id, "")
-                            if old and old.replace("Load()", "Store()") == ast.dump(target).replace(
-                                "Load()", "Store()"
-                            ):
-                                restored.add(
-                                    dotted(target.value)
-                                    if isinstance(target, ast.Subscript)
-                                    else dotted(target),
-                                )
-                for protected in [*st.body, *st.handlers, *st.orelse, *st.finalbody]:
-                    for child in ast.walk(protected):
-                        restored_by_node.setdefault(id(child), set()).update(restored)
+        restored_by_node = restored_settings(function, aliases)
         shared_scope = False
         for dec in function.decorator_list:
             if isinstance(dec, ast.Call) and resolve(dec.func, aliases) in {
@@ -204,10 +229,21 @@ def enrich_patterns(
             kind, controlled = rhs
             state.types.pop(name, None)
             state.controlled.discard(name)
+            state.random_values.discard(name)
             if kind:
                 state.types[name] = kind
             if controlled:
                 state.controlled.add(name)
+
+        def uncontrolled_draw(expr: ast.expr, state: State) -> bool:
+            for node in ast.walk(expr):
+                if isinstance(node, ast.Name) and node.id in state.random_values:
+                    return True
+                if isinstance(node, ast.Call):
+                    name = call_type(node, state)
+                    if name in RANDOM_CALLS and name.rpartition(".")[0] not in state.seeded:
+                        return True
+            return False
 
         def inspect(expr: ast.AST, state: State) -> None:
             if isinstance(expr, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
@@ -241,8 +277,12 @@ def enrich_patterns(
                         **metadata,
                     )
                 if name in {"random.seed", "numpy.random.seed"}:
-                    state.seeded = True
-                if name == "os.chdir" and "cwd" not in restored_by_node.get(id(expr), set()):
+                    seed = argument(expr, 0, "a" if owner == "random" else "seed")
+                    if isinstance(seed, ast.Constant) and seed.value is not None:
+                        state.seeded.add(owner)
+                    else:
+                        state.seeded.discard(owner)
+                if name == "os.chdir" and "cwd" not in restored_by_node.get(expr, set()):
                     add(
                         expr,
                         "cwd_mutation",
@@ -251,7 +291,11 @@ def enrich_patterns(
                         "Process working directory changed without a supported restore",
                         "Use monkeypatch.chdir or save cwd and restore it in finally",
                     )
-                if name in {"locale.setlocale", "time.tzset"}:
+                locale_value = argument(expr, 1, "locale") if name == "locale.setlocale" else None
+                if name == "time.tzset" or (
+                    locale_value is not None
+                    and not (isinstance(locale_value, ast.Constant) and locale_value.value is None)
+                ):
                     add(
                         expr,
                         "process_environment",
@@ -396,9 +440,12 @@ def enrich_patterns(
                     if value is not None:
                         inspect(value, state)
                         rhs = binding(value, state)
+                        random_value = uncontrolled_draw(value, state)
                         for t in targets:
                             if isinstance(t, ast.Name):
                                 bind(t.id, rhs, state)
+                                if random_value:
+                                    state.random_values.add(t.id)
                                 if isinstance(value, ast.Call):
                                     name = rhs[0]
                                     if name in {
@@ -407,12 +454,13 @@ def enrich_patterns(
                                         "asyncio.Task",
                                     }:
                                         state.pending[t.id] = (value, "orphan_task")
-                                    if name in RANDOM_CALLS and (not state.seeded):
-                                        state.random_values.add(t.id)
                             elif (
                                 isinstance(t, ast.Subscript)
                                 and resolve(t.value, aliases) == "os.environ"
-                                and ("os.environ" not in restored_by_node.get(id(st), set()))
+                                and (
+                                    environment_key(t, aliases)
+                                    not in restored_by_node.get(st, set())
+                                )
                             ):
                                 add(
                                     st,
@@ -423,14 +471,7 @@ def enrich_patterns(
                                     "Use monkeypatch.setenv/delenv or a scoped restore",
                                 )
                     continue
-                if (isinstance(st, ast.Assert) and (not state.seeded)) and (
-                    any(
-                        isinstance(n, ast.Name)
-                        and n.id in state.random_values
-                        or (isinstance(n, ast.Call) and call_type(n, state) in RANDOM_CALLS)
-                        for n in ast.walk(st.test)
-                    )
-                ):
+                if isinstance(st, ast.Assert) and uncontrolled_draw(st.test, state):
                     add(
                         st,
                         "random_assertion",
@@ -444,7 +485,7 @@ def enrich_patterns(
                     break
             return state
 
-        state = block(function.body, State(seeded=seeded))
+        state = block(function.body, State())
         for _, (node, kind) in sorted(state.pending.items()):
             add(
                 node,
